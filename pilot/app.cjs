@@ -20,6 +20,10 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Некор
 if (!Number.isFinite(expiresAt) || (expiresAt && !path.basename(fs.realpathSync(root)).startsWith('tempo-trial-')))
   throw Error('Внешняя проверка требует отдельной временной папки')
 fs.mkdirSync(root,{recursive:true})
+const services=expiresAt?{}:require('./services.cjs').load(root)
+// A fixed HTTPS origin may only be forwarded by a local reverse proxy.
+const proxy=process.argv[6]==='proxy'
+if(proxy&&(!services.base||lan||expiresAt))throw Error('Укажи доверенный HTTPS-адрес, отключи LAN и туннель')
 const file=path.join(root,'pilot.db')
 const db=new DatabaseSync(file),app=express()
 const run=(q,...v)=>db.prepare(q).run(...v),one=(q,...v)=>db.prepare(q).get(...v)
@@ -41,6 +45,7 @@ if(!one('SELECT id FROM users WHERE coach IS NULL')){
  fs.writeFileSync(path.join(root,'owner'),key)
 }
 function customerURL(req){
+ if(proxy)return services.base
  if(lan)return homeURL
  if(expiresAt&&origin(req)===local){
   const u=fs.readFileSync(path.join(root,'origin'),'utf8').trim()
@@ -54,6 +59,7 @@ function origin(req){
  if(lan&&req.socket.localAddress===lan)
   return h===homeURL.slice(7)&&req.socket.remoteAddress.startsWith('192.168.0.')?homeURL:''
  if(h===local.slice(7))return local
+ if(proxy&&req.socket.remoteAddress==='127.0.0.1'&&services.base==='https://'+h&&req.headers['x-forwarded-proto']==='https')return services.base
  const file=path.join(root,'origin')
  if(fs.existsSync(file)){
   const url=fs.readFileSync(file,'utf8').trim()
@@ -75,7 +81,7 @@ app.use(express.static(path.join(__dirname,'public')))
 app.use('/ocr',express.static(path.join(__dirname,'node_modules/tesseract.js/dist')))
 app.use('/core',express.static(path.join(__dirname,'node_modules/tesseract.js-core')))
 app.use('/lang',express.static(path.join(__dirname,'node_modules/@tesseract.js-data/rus/4.0.0_best_int')))
-require('./accounts.cjs').accounts(app,{db,origin,local,customerURL,cookie:expiresAt||port===18432?'tempo_'+port:'tempo'})
+require('./accounts.cjs').accounts(app,{db,origin,local,customerURL,services,cookie:expiresAt||port===18432?'tempo_'+port:'tempo'})
 require('./routes.cjs').routes(app,{db,store})
 app.use((err,req,res,next)=>res.status(err.codeStatus||err.status||500).json({error:err.codeStatus?err.message:'Не удалось выполнить запрос'}))
 app.listen(port,'127.0.0.1')

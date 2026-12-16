@@ -1,29 +1,30 @@
 (() => {
-  function recoveryButton() {
+  function signInMethods() {
     const form=document.querySelector('#auth')
-    if(!form || form.querySelector('[name=name]') || form.querySelector('[data-act="recover"]'))return
-    const button=document.createElement('button')
-    button.type='button'
-    button.dataset.act='recover'
-    button.textContent='Не помню пароль'
-    form.append(button)
+    if(!form || form.dataset.methods)return
+    form.dataset.methods='loading'
+    identityUI.signIn(form).then(()=>{form.dataset.methods='ready'})
   }
-  new MutationObserver(recoveryButton).observe(document.querySelector('main'),{childList:true})
+  new MutationObserver(signInMethods).observe(document.querySelector('main'),{childList:true})
   async function settings() {
-    const {sessions,blocked}=await api('security')
+    const [security,methods]=await Promise.all([api('security'),identityUI.options()])
+    if(!security||!state)return
+    const {sessions,blocked,links}=security
     const rows=sessions.map(s=>'<p>'+(s.current?'Это устройство':'Другой сеанс')+' · до '+
       new Date(s.expires).toLocaleString('ru-RU')+'</p>').join('')
     const clients=blocked.map(p=>'<button type="button" data-act="enable" data-id="'+p.id+'">Вернуть доступ · '+esc(p.name)+'</button>').join('')
-    show('<div class="spread"><h2>Сеансы</h2>'+close()+'</div>'+rows+
+    show('<div class="spread"><h2>Безопасность</h2>'+close()+'</div>'+
+      identityUI.links(methods,links)+'<h3>Сеансы</h3>'+rows+
       (sessions.length>1?btn('revoke','Выйти на других устройствах'):'')+
       (clients?'<h3>Отключённые клиенты</h3>'+clients:''))
   }
   document.addEventListener('click',async e=>{
     const button=e.target.closest('button[data-act]')
     const action=button?.dataset.act
-    if(!['recover','security','access','enable','revoke'].includes(action))return
+    if(!['recover','email-resend','manual-recover','security','access','enable','revoke'].includes(action))return
     e.stopImmediatePropagation()
-    if(action==='recover'){
+    if(action==='email-resend'||action==='recover'&&button.dataset.email==='yes')return identityUI.recover()
+    if(action==='recover'||action==='manual-recover'){
       show('<form id="recovery"><div class="spread"><h2>Новый пароль</h2>'+close()+'</div>'+
         '<p>Попроси владельца пилота выдать код на Mac. Он действует 15 минут. После смены пароля войди заново на всех устройствах.</p>'+
         '<label>Одноразовый код<input name="code" required minlength="64" maxlength="64" autocomplete="off"></label>'+

@@ -121,3 +121,20 @@ h1,.hero,.exercise,#account{overflow-wrap:anywhere}
  .date-bar input{font-size:14px}
  #role{order:3;flex-basis:100%}
 }
+
+.identity-signin,.identity-form{display:grid;gap:8px;grid-template-columns:minmax(0,1fr)}
+.identity-signin{margin-top:12px}
+.identity-signin p{border-top:1px solid var(--edge);margin-top:6px;padding-top:14px;text-align:center;font-size:13px}
+.identity-form label,.identity-form p,.identity-form .spread{margin:0}
+.identity-form .warn:empty{display:none}
+.identity-form input[name=code]{letter-spacing:.14em}
+.identity-form input[name=code]::placeholder{letter-spacing:normal}
+.text-action{background:none;color:var(--lime);padding:10px}
+.text-action:hover{background:#242824}
+.identity-row{display:flex;align-items:center;justify-content:space-between;gap:10px;border-bottom:1px solid var(--edge);padding:12px 0}
+.identity-row p{font-size:13px;margin:2px 0}
+.identity-row button{flex:none;padding-inline:12px}
+@media(max-width:380px){
+ .identity-row{flex-wrap:wrap}
+ .auth{margin:18px auto}
+}

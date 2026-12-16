@@ -5,7 +5,7 @@ const QR = require('qrcode')
 const {fail,text,hash,token,transaction} = require('./common.cjs')
 const password = (pw,salt) => new Promise((resolve,reject) =>
   crypto.scrypt(pw,salt,64,(err,v)=>err?reject(err):resolve(v.toString('hex'))))
-function accounts(app, {db, origin, local, customerURL, cookie}) {
+function accounts(app, {db, origin, local, customerURL, cookie, services}) {
   const run = (sql,...args) => db.prepare(sql).run(...args)
   const one = (sql,...args) => db.prepare(sql).get(...args)
   db.exec(`CREATE TABLE IF NOT EXISTS password_resets(
@@ -14,6 +14,20 @@ function accounts(app, {db, origin, local, customerURL, cookie}) {
   for (const table of ['password_resets','sessions','invites']) run('DELETE FROM '+table+' WHERE expires<=?',Date.now())
   const limit=rateLimit({windowMs:60000,limit:18,validate:false})
   const small=express.json({limit:'3kb'})
+  function issueSession(req,res,uid) {
+    const sid=token()
+    run('INSERT INTO sessions VALUES(?,?,?)',hash(sid),uid,Date.now()+86400000)
+    res.cookie(cookie,sid,{sameSite:'lax',httpOnly:true,secure:origin(req).startsWith('https://'),maxAge:86400000})
+  }
+  function rotate(uid,pass) {
+      run('UPDATE users SET pass=? WHERE id=? AND disabled=0',pass,uid)
+      run('DELETE FROM sessions WHERE uid=?',uid)
+      run('DELETE FROM invites WHERE coach=?',uid)
+      run('DELETE FROM password_resets WHERE uid=?',uid)
+      run('DELETE FROM draft_scopes WHERE uid=?',uid)
+      identity.revoke(uid)
+  }
+  const identity=require('./identity.cjs').identity(app,{db,origin,cookie,issueSession,password,rotate,services})
   app.post('/reset',limit,small,async(req,res)=>{
     const code=hash(text(req.body.code,64)),pw=text(req.body.password,100)
     if(pw.length<10)fail('Пароль от 10 символов')
@@ -21,11 +35,7 @@ function accounts(app, {db, origin, local, customerURL, cookie}) {
     transaction(db,()=>{
       const record=one('SELECT uid FROM password_resets WHERE key=? AND expires>?',code,Date.now())
       if(!record)fail('Код недействителен или истёк')
-      run('UPDATE users SET pass=? WHERE id=? AND disabled=0',pass,record.uid)
-      run('DELETE FROM sessions WHERE uid=?',record.uid)
-      run('DELETE FROM invites WHERE coach=?',record.uid)
-      run('DELETE FROM password_resets WHERE uid=?',record.uid)
-      run('DELETE FROM draft_scopes WHERE uid=?',record.uid)
+      rotate(record.uid,pass)
     })
     res.json({})
   })
@@ -52,9 +62,8 @@ function accounts(app, {db, origin, local, customerURL, cookie}) {
     if(!crypto.timingSafeEqual(Buffer.from(await password(pw,salt)),Buffer.from(digest))||!u)fail('Проверь логин и пароль')
    }
    if(!one('SELECT id FROM users WHERE id=? AND pass=? AND disabled=0',u.id,u.pass))fail('Проверь данные для входа')
-   const sid=token()
-   run('INSERT INTO sessions VALUES(?,?,?)',hash(sid),u.id,Date.now()+86400000)
-   res.cookie(cookie,sid,{sameSite:'lax',httpOnly:true,secure:origin(req).startsWith('https://'),maxAge:86400000}).json({})
+   issueSession(req,res,u.id)
+   res.json({})
   })
   app.use((req,res,next)=>{
    req.sid=hash(req.headers.cookie?.split(/; */).find(item=>item.startsWith(cookie+'='))?.slice(cookie.length+1)||'')
@@ -97,7 +106,7 @@ function accounts(app, {db, origin, local, customerURL, cookie}) {
     const sessions=db.prepare('SELECT expires,key=? AS current FROM sessions WHERE uid=? AND expires>? ORDER BY expires DESC')
       .all(req.sid,req.user.id,Date.now())
     const blocked=db.prepare('SELECT id,name FROM users WHERE coach=? AND disabled=1').all(req.user.id)
-    res.json({sessions,blocked})
+    res.json({sessions,blocked,links:identity.links(req.user.id)})
   })
   app.post('/signout-others',(req,res)=>{
     run('DELETE FROM sessions WHERE uid=? AND key<>?',req.user.id,req.sid)
@@ -110,6 +119,7 @@ function accounts(app, {db, origin, local, customerURL, cookie}) {
       if(!run('UPDATE users SET disabled=? WHERE id=? AND coach=?',Number(disabled),id,req.user.id).changes)
         fail('Нет доступа',403)
       if(disabled){
+        identity.revoke(id)
         run('DELETE FROM sessions WHERE uid=?',id)
         run('DELETE FROM password_resets WHERE uid=?',id)
       }

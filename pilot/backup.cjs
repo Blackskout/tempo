@@ -51,6 +51,7 @@ function checkColumns(db, version) {
   const table = db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?")
   if (table.get('password_resets')) expected.password_resets = 'uid key expires'
   if (table.get('draft_scopes')) expected.draft_scopes = 'uid scope'
+  if (table.get('identities')) expected.identities = 'uid provider subject'
   const columns = db.prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid')
   for (const [name, required] of Object.entries(expected)) {
     if (!table.get(name)) throw Error('Нет таблицы ТЕМП ' + name)
