@@ -15,3 +15,6 @@ node_modules/
 *preview.png
 /index.html
 __pycache__/
+*.tempo
+*.sqlite3*
+*.dump

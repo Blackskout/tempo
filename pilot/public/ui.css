@@ -92,3 +92,32 @@ aside,section article,.auth,dialog{padding:16px}
 .line small{grid-column:1/-1}.legend{display:none}.tabs{padding:12px}.tabs button{font-size:12px}
 .spread{flex-wrap:wrap}h2{font-size:19px}section p{font-size:13px}
 }
+
+.date-bar{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:16px}
+.date-bar input{width:auto;min-width:0;margin:0;padding:9px 5px}
+.date-bar button{padding:10px 12px}
+button:disabled{opacity:.55;cursor:default}
+.date-bar .on{background:#334522;color:var(--lime)}
+.draft-info{display:flex;gap:8px;align-items:center;justify-content:space-between;font-size:13px;color:var(--soft)}
+.draft-info:not(:has(span:empty)),.conflict{margin:12px 0}
+.draft-info button{font-size:12px;padding:8px 10px}
+.conflict{border-left:3px solid #ffc079;padding:4px 12px}
+.conflict b{color:#ffc079}
+.answer p{white-space:pre-wrap}
+h1,.hero,.exercise,#account{overflow-wrap:anywhere}
+#account button{flex:none}
+@media(max-width:650px){
+ header{height:auto;min-height:60px;padding-block:8px;flex-wrap:wrap}
+ #account{gap:6px}
+ #account button{font-size:12px;padding:10px 8px}
+ .date-bar{gap:6px}
+ .date-bar .actions{gap:4px;width:100%;flex-wrap:nowrap}
+ .date-bar button{padding:10px}
+ .date-bar input{flex:1}
+ .lost #role{order:3;flex-basis:100%}
+}
+@media(max-width:380px){
+ .date-bar button{font-size:12px;padding-inline:7px}
+ .date-bar input{font-size:14px}
+ #role{order:3;flex-basis:100%}
+}

@@ -1,0 +1,135 @@
+// Rendering is separate from network and draft persistence.
+function dayPicker(){
+ const {d,today}=state
+ const title=new Date(d+'T12:00:00Z').toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Moscow'})
+ return `<nav class="date-bar" aria-label="День отчёта">
+   <small>${title} · МСК</small>
+   <div class="actions">
+     <button type="button" data-act="previous" aria-label="Предыдущий день" ${d<='2020-01-01'?'disabled':''}>←</button>
+     <input type="date" id="day" aria-label="Дата отчёта" min="2020-01-01" max="${today}" value="${d}">
+     <button type="button" data-act="next" aria-label="Следующий день" ${d>=today?'disabled':''}>→</button>
+     ${btn('today','Сегодня',d===today?'on':'')}
+   </div>
+ </nav>`
+}
+const goalFor=p=>p.sent&&p.reportGoal?p.reportGoal:p.goal
+function outside(p,i){
+ const goal=goalFor(p)[i]
+ return p.sent&&Math.abs(p.values[i]-goal)>goal*state.u.tol/100+1e-8
+}
+function issues(p){
+ if(!p.sent)return []
+ return p.values.flatMap((v,i)=>outside(p,i)?[(v<goalFor(p)[i]?'↓ ':'↑ ')+['Ккал','Белок','Жиры','Углеводы'][i]]:[])
+}
+function tag(p){
+ return !p.sent?'<em>Нет отчёта</em>':p.reply?'<em class="ok">Проверен</em>':'<em class="wait">'+(state.u.coach?'На проверке':'Проверить')+'</em>'
+}
+function coach(){
+ const rows=state.rows,waiting=rows.filter(p=>p.sent&&!p.reply),missing=rows.filter(p=>!p.sent)
+ const tabs={'Все':rows,'На проверке':waiting,'Отклонения':rows.filter(p=>issues(p).length),'Нет отчёта':missing}
+ const visible=[...tabs[filter]].sort((a,b)=>Number(!!b.sent&&!b.reply)-Number(!!a.sent&&!a.reply)||b.sent-a.sent)
+ if(!visible.some(p=>p.id===selected)){
+   document.body.classList.remove('detail')
+   selected=visible[0]?.id
+ }
+ const p=byId()
+ const empty=rows.length?'<h2>Здесь пока пусто</h2><p>Выбери другой фильтр.</p>':'<h2>Добавь первого клиента</h2><p>Создай приглашение и отсканируй QR-код на телефоне.</p>'
+ main.innerHTML=dayPicker()+`
+  <div class="spread top">
+    <div><h1>Мои клиенты</h1><p>Отчёты за день · ${rows.length-missing.length} из ${rows.length}</p></div>
+    <div class="actions">
+      ${btn('tol','Допуск ±'+state.u.tol+'%')}${btn('signin','Вход по QR')}${btn('invite','＋ Пригласить','primary')}
+    </div>
+  </div>
+  <div class="desk">
+    <article>
+      <div class="tabs">${Object.keys(tabs).map(x=>btn('filter:'+x,x+' '+tabs[x].length,x===filter?'on':'')).join('')}</div>
+      <div class="line legend"><span>Клиент</span><span>Тренировка</span><span>Ккал / цель</span><span>Отчёт</span></div>
+      ${visible.map(x=>`
+       <button class="line ${x===p?'chosen':''}" data-act="select:${x.id}">
+        <span class="person"><b>${esc(x.name[0])}</b>${esc(x.name)}</span>
+        <span>${x.ex.length?x.done.length+' из '+x.ex.length:'—'}</span>
+        <span>${x.sent?x.values[0]+' / '+goalFor(x)[0]:'—'}</span>${tag(x)}
+        ${issues(x).length?'<small>'+issues(x).join('　')+'</small>':''}
+       </button>`).join('')}
+      ${visible.length?'':'<div class="empty">'+empty+'</div>'}
+    </article>
+    <aside>${p?panel(p):btn('back','← Список','back')+'<h2>Проверка отчётов</h2><p>Здесь появятся тренировка, питание и снимки клиента.</p>'}</aside>
+  </div>`
+}
+function draftNotice(p){
+ const local=drafts.read(p.id)
+ const conflict=local&&local.rev!==p.rev
+ let latest=''
+ if(conflict&&p.sent){
+   latest=state.u.coach?`<p>На сервере · ${p.values.join(' / ')}</p>
+    <p class="note">${esc(p.note)}</p>${shots(p.images,false,'original')}`
+   :`<p class="note">Ответ на сервере · ${esc(p.reply||'ещё нет ответа')}</p>`
+ }
+ return `${conflict?`<div class="conflict" role="alert">
+    <b>Данные изменились</b>
+    <p>Проверь обновления перед повторной отправкой. В форме оставлен твой черновик.</p>
+    ${latest}</div>`:''}
+   <div class="draft-info"><span id="draftStatus" role="status"></span>
+    <button type="button" data-act="discard" hidden>Сбросить черновик</button></div>`
+}
+function panel(p){
+ const local=drafts.read(p.id)
+ return `<div class="spread">
+   ${btn('back','← Список','back')}<h2>${esc(p.name)}</h2>
+   <div class="actions">
+    ${state.d===state.today?btn('plan','Программа и цели'):''}
+    <button type="button" data-act="access" data-id="${p.id}">Доступ</button>
+   </div>
+  </div>
+  <h3>${esc(p.title||'Нет программы')}</h3>
+  ${p.ex.map((x,i)=>'<p class="exercise">'+(p.done.includes(i)?'✓ ':'○ ')+esc(x)+'</p>').join('')}
+  <h3>Питание${p.sent?' · цель при отправке':''}</h3>
+  ${labels.map((l,i)=>`<div class="spread nutrient"><span>${l}</span><b class="${outside(p,i)?'warn':''}">${p.values?.[i]??'—'} / ${goalFor(p)[i]}</b></div>`).join('')}
+  ${p.sent?`${shots(p.images,false)}<p class="note">${esc(p.note||'Без комментария')}</p>
+    <form id="reply">
+      ${draftNotice(p)}
+      <label>Ответ тренера<textarea name="reply" required maxlength="800" placeholder="Напиши клиенту">${esc(local?.reply??p.reply)}</textarea></label>
+      <div class="actions">${['Всё по плану!','Обсудим на тренировке','Пришли, пожалуйста, полный дневник'].map(t=>btn('phrase:'+t,t)).join('')}</div>
+      <button class="primary">Ответить и перейти дальше →</button>
+    </form>`:'<p>Отчёта за этот день ещё нет.</p>'}`
+}
+function shots(images,edit,action='photo'){
+ return '<div class="shots">'+images.map((url,i)=>`<div>
+   <button type="button" data-act="${action}:${i}"><img alt="Снимок ${i+1}" src="${esc(url)}"></button>
+   ${edit?`<button type="button" data-act="remove:${i}" class="remove" aria-label="Убрать снимок ${i+1}">×</button>`:''}
+  </div>`).join('')+'</div>'
+}
+function client(){
+ const p=state.rows[0],local=drafts.read(p.id),goal=goalFor(p)
+ const history=state.d!==state.today
+ selected=p.id
+ main.innerHTML=`<section>${dayPicker()}
+   <h1>Привет, ${esc(p.name)}!</h1>
+   ${p.reply?`<article class="answer"><small>ОТВЕТ ТРЕНЕРА</small><p>${esc(p.reply)}</p></article>`:''}
+   <div class="hero"><small>ТРЕНИРОВКА</small>
+     <h2>${esc(p.title||(history?'Нет программы':'Ждём программу'))}</h2><span>${p.done.length} из ${p.ex.length} упражнений</span>
+   </div>
+   ${p.ex.map((v,i)=>`<button type="button" data-act="tick:${i}" class="exercise ${p.done.includes(i)?'done':''}" ${history?'disabled':''}>${p.done.includes(i)?'✓ ':'○ '}${esc(v)}</button>`).join('')}
+   <article><div class="spread"><h2>Питание</h2>${tag(p)}</div>
+     <p>Цель${p.sent?' при отправке':''} · ${goal[0]} ккал　Б ${goal[1]}　Ж ${goal[2]}　У ${goal[3]}</p>
+     <form id="report">
+       ${draftNotice(p)}
+       <div id="files"></div>${fields(local?.values??p.values)}
+       <label>Комментарий<textarea name="note" maxlength="800">${esc(local?.note??p.note)}</textarea></label>
+       <button class="primary">${p.sent?'Обновить отчёт':'Отправить отчёт'}</button>
+     </form>
+   </article></section>`
+ draft=[...(local?.images??p.images)]
+ files()
+}
+function files(){
+ $('#files').innerHTML=shots(draft,true)+(draft.length<4?'<label class="picker">＋ Добавить снимки · '+draft.length+'/4<input type="file" id="attach" multiple hidden accept="image/png,image/jpeg,image/webp"></label>':'')+(draft.length?btn('read','Распознать КБЖУ','ocr'):'')+'<p>До 4 фото по 10 МБ. Проверь цифры перед отправкой.</p>'
+}
+function render(){
+ if(!state)return
+ $('#role').textContent=state.u.coach?'Клиент':'Тренер'
+ $('#account').innerHTML='<span>'+esc(state.u.name)+'</span>'+btn('security','Безопасность')+btn('logout','Выйти')
+ state.u.coach?client():coach()
+ draftStatus()
+}

@@ -1,0 +1,120 @@
+const crypto = require('node:crypto')
+const express = require('express')
+const {rateLimit} = require('express-rate-limit')
+const QR = require('qrcode')
+const {fail,text,hash,token,transaction} = require('./common.cjs')
+const password = (pw,salt) => new Promise((resolve,reject) =>
+  crypto.scrypt(pw,salt,64,(err,v)=>err?reject(err):resolve(v.toString('hex'))))
+function accounts(app, {db, origin, local, customerURL, cookie}) {
+  const run = (sql,...args) => db.prepare(sql).run(...args)
+  const one = (sql,...args) => db.prepare(sql).get(...args)
+  db.exec(`CREATE TABLE IF NOT EXISTS password_resets(
+    uid INTEGER PRIMARY KEY REFERENCES users(id),key TEXT UNIQUE NOT NULL,expires INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS draft_scopes(uid INTEGER PRIMARY KEY REFERENCES users(id),scope TEXT NOT NULL)`)
+  for (const table of ['password_resets','sessions','invites']) run('DELETE FROM '+table+' WHERE expires<=?',Date.now())
+  const limit=rateLimit({windowMs:60000,limit:18,validate:false})
+  const small=express.json({limit:'3kb'})
+  app.post('/reset',limit,small,async(req,res)=>{
+    const code=hash(text(req.body.code,64)),pw=text(req.body.password,100)
+    if(pw.length<10)fail('Пароль от 10 символов')
+    const salt=token(),pass=salt+':'+await password(pw,salt)
+    transaction(db,()=>{
+      const record=one('SELECT uid FROM password_resets WHERE key=? AND expires>?',code,Date.now())
+      if(!record)fail('Код недействителен или истёк')
+      run('UPDATE users SET pass=? WHERE id=? AND disabled=0',pass,record.uid)
+      run('DELETE FROM sessions WHERE uid=?',record.uid)
+      run('DELETE FROM invites WHERE coach=?',record.uid)
+      run('DELETE FROM password_resets WHERE uid=?',record.uid)
+      run('DELETE FROM draft_scopes WHERE uid=?',record.uid)
+    })
+    res.json({})
+  })
+  app.post('/auth',limit,small,async(req,res)=>{
+   const login=text(req.body.login,40).toLowerCase(),pw=text(req.body.password,100),code=req.body.code
+   if(!/^[a-zа-яё0-9._-]{3,40}$/u.test(login)||pw.length<10)fail('Логин от 3 символов без пробелов, пароль от 10')
+   let u=one('SELECT * FROM users WHERE login=?',login)
+   if(code){
+    const name=text(req.body.name,36)
+    if(!name)fail('Укажи имя')
+    const salt=token(),pass=salt+':'+await password(pw,salt)
+    transaction(db,()=>{
+    const invite=one('SELECT * FROM invites WHERE key=? AND expires>?',hash(text(code,64)),Date.now())
+    if(invite&&invite.coach===null&&origin(req)!==local)fail('Регистрация тренера доступна только на Mac',403)
+    if(!invite)fail('Ссылка использована или истекла')
+    if(one('SELECT id FROM users WHERE login=?',login))fail('Логин занят')
+
+     run('INSERT INTO users(login,pass,name,coach) VALUES(?,?,?,?)',login,pass,name,invite.coach)
+     run('DELETE FROM invites WHERE key=?',invite.key)
+    })
+    u=one('SELECT * FROM users WHERE login=?',login)
+   }else{
+    const [salt,digest]=(u?.pass||token()+':'+'0'.repeat(128)).split(':')
+    if(!crypto.timingSafeEqual(Buffer.from(await password(pw,salt)),Buffer.from(digest))||!u)fail('Проверь логин и пароль')
+   }
+   if(!one('SELECT id FROM users WHERE id=? AND pass=? AND disabled=0',u.id,u.pass))fail('Проверь данные для входа')
+   const sid=token()
+   run('INSERT INTO sessions VALUES(?,?,?)',hash(sid),u.id,Date.now()+86400000)
+   res.cookie(cookie,sid,{sameSite:'lax',httpOnly:true,secure:origin(req).startsWith('https://'),maxAge:86400000}).json({})
+  })
+  app.use((req,res,next)=>{
+   req.sid=hash(req.headers.cookie?.split(/; */).find(item=>item.startsWith(cookie+'='))?.slice(cookie.length+1)||'')
+   req.user=one('SELECT u.id,name,coach,tol FROM users u JOIN sessions s ON s.uid=u.id WHERE s.key=? AND u.disabled=0 AND s.expires>?',req.sid,Date.now())
+   if(!req.user)return res.sendStatus(401)
+   let item=one('SELECT scope FROM draft_scopes WHERE uid=?',req.user.id)
+   if(!item){
+     run('INSERT OR IGNORE INTO draft_scopes VALUES(?,?)',req.user.id,token())
+     item=one('SELECT scope FROM draft_scopes WHERE uid=?',req.user.id)
+   }
+   req.user.scope=item.scope
+   next()
+  })
+  app.use(express.json({limit:'4mb'}))
+  // Auth may have changed during an upload. Recheck after the last byte.
+  app.use((req,res,next)=>{
+    if(req.method==='POST' && !one(
+      'SELECT 1 FROM sessions s JOIN users u ON s.uid=u.id WHERE s.key=? AND s.uid=? AND s.expires>? AND u.disabled=0',
+      req.sid,req.user.id,Date.now()))return res.sendStatus(401)
+    next()
+  })
+  app.post('/logout',(req,res)=>{run('DELETE FROM sessions WHERE key=?',req.sid);res.clearCookie(cookie).json({})})
+  app.post('/invite',async(req,res)=>{
+   if(req.user.coach)fail('Только для тренера',403)
+   const code=token()
+   run('INSERT INTO invites VALUES(?,?,?)',hash(code),req.user.id,Date.now()+1800000)
+   const url=customerURL(req)+'/#'+code
+   res.json({url,qr:await QR.toDataURL(url,{width:280})})
+  })
+  app.post('/address',async(req,res)=>{
+   if(req.user.coach)fail('Только для тренера',403)
+   const url=customerURL(req)
+   const code=text(req.body.code||'',64)
+   if(code&&!one('SELECT key FROM invites WHERE key=? AND coach=? AND expires>?',hash(code),req.user.id,Date.now()))fail('Приглашение использовано или истекло')
+   if(url===req.body.previous)return res.status(204).end()
+   const link=url+'/'+(code?'#'+code:'')
+   res.json({url:link,qr:await QR.toDataURL(link,{width:280})})
+  })
+  app.get('/security',(req,res)=>{
+    const sessions=db.prepare('SELECT expires,key=? AS current FROM sessions WHERE uid=? AND expires>? ORDER BY expires DESC')
+      .all(req.sid,req.user.id,Date.now())
+    const blocked=db.prepare('SELECT id,name FROM users WHERE coach=? AND disabled=1').all(req.user.id)
+    res.json({sessions,blocked})
+  })
+  app.post('/signout-others',(req,res)=>{
+    run('DELETE FROM sessions WHERE uid=? AND key<>?',req.user.id,req.sid)
+    res.json({})
+  })
+  app.post('/access',(req,res)=>{
+    const {id,disabled}=req.body
+    if(req.user.coach || !Number.isSafeInteger(id) || typeof disabled!=='boolean')fail('Нет доступа',403)
+    transaction(db,()=>{
+      if(!run('UPDATE users SET disabled=? WHERE id=? AND coach=?',Number(disabled),id,req.user.id).changes)
+        fail('Нет доступа',403)
+      if(disabled){
+        run('DELETE FROM sessions WHERE uid=?',id)
+        run('DELETE FROM password_resets WHERE uid=?',id)
+      }
+    })
+    res.json({})
+  })
+}
+module.exports={accounts}
