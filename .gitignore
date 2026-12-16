@@ -1,0 +1,17 @@
+node_modules/
+.demo-*/
+.pilot-private/
+.*
+!.gitignore
+*.db*
+*.sqlite*
+*.pem
+*.key
+*.log
+*.bak
+*.enc
+*.backup
+*.zip
+*preview.png
+/index.html
+__pycache__/

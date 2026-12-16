@@ -1,0 +1,94 @@
+@font-face{font-family:Manrope;font-weight:500;src:url(/manrope-latin-500-normal.woff2);unicode-range:U+0000-03FF,U+2000-206F,U+20BD,U+2190-21FF}
+@font-face{font-family:Manrope;font-weight:500;src:url(/manrope-cyrillic-500-normal.woff2);unicode-range:U+0400-052F}
+@font-face{font-family:Manrope;font-weight:800;src:url(/manrope-latin-800-normal.woff2);unicode-range:U+0000-03FF,U+2000-206F,U+20BD,U+2190-21FF}
+@font-face{font-family:Manrope;font-weight:800;src:url(/manrope-cyrillic-800-normal.woff2);unicode-range:U+0400-052F}
+*{box-sizing:border-box}
+:root{color-scheme:dark;--lime:#c0fa57;--soft:#aeb2bb;--edge:#303238;--panel:#191a1e;font:500 15px Manrope,sans-serif;background:#101114;color:#f7f8f6;scrollbar-color:#55585d #191a1e;caret-color:var(--lime);font-variant-numeric:tabular-nums}
+::selection{background:var(--lime);color:#111}
+body,h1,h2,h3,p{margin:0}
+header,.spread,.actions,.tabs,.person,#account,strong{display:flex;align-items:center;gap:12px}
+header{height:74px;padding:0 4vw;border-bottom:1px solid var(--edge)}
+strong{font:italic 1000 25px Arial;letter-spacing:-1px}
+i{width:32px;height:32px;border-radius:8px;display:grid;place-items:center;background:var(--lime)}
+i:before{content:'';width:11px;height:14px;transform:skew(-17deg);border:solid #161918;border-width:4px 4px 0}
+#account{margin-left:auto}
+#role,p,label,.legend,em,small{color:var(--soft)}
+.lost #role:after{content:' • Нет связи';color:#ffb368}
+main{width:min(92%,1450px);margin:38px auto}
+h1{font-size:clamp(28px,3vw,42px);letter-spacing:-.038em;line-height:1.2;margin:7px 0}
+h2{font-size:22px;letter-spacing:-.025em}
+h3{margin:22px 0 10px;font-size:17px}
+p{line-height:1.55;margin:6px 0}
+small{font-size:12px;letter-spacing:.07em;text-transform:uppercase;font-weight:800}
+button,input,textarea,.picker{font:inherit;border:1px solid transparent;color:inherit;border-radius:12px;padding:11px 15px;background:#282a30}
+button,.picker{cursor:pointer;font-weight:800;font-size:14px;transition:background .15s,filter .15s}
+button:hover,.picker:hover{filter:brightness(1.16)}
+button:focus-visible,input:focus,textarea:focus{outline:2px solid var(--lime)}
+.primary,.picker{background:var(--lime);color:#131613;border:0}
+input,textarea{width:100%;margin-top:7px;background:#101114;color:white;border:1px solid #393b42;font-size:16px;resize:vertical;padding:12px}
+label{display:block;font-size:13px;margin:14px 0}
+form button.primary,dialog button.primary,.ocr,.picker{width:100%;margin-top:12px;text-align:center;padding:14px}
+.spread{justify-content:space-between}
+.top{margin-bottom:26px}
+.actions,.tabs{flex-wrap:wrap;gap:7px}
+.desk{display:grid;grid-template-columns:minmax(0,1.7fr) minmax(390px,1fr);gap:22px;align-items:start}
+article,aside,dialog,.auth{background:var(--panel);border:1px solid var(--edge);border-radius:22px;overflow-wrap:anywhere;min-width:0}
+aside,dialog,.auth,section article{padding:24px}
+aside{position:sticky;top:15px;max-height:calc(100dvh - 30px);overflow:auto}
+.tabs{padding:18px 20px}
+.tabs button,form .actions button{font-size:13px;padding:9px 11px;background:#23252a;color:#c7c9cd}
+.tabs button.on{background:#334522;color:var(--lime)}
+.line{display:grid;align-items:center;grid-template-columns:1.3fr 1fr 1fr 1fr;width:100%;min-height:82px;padding:15px 20px;gap:8px;text-align:left;background:none;border:0;border-top:1px solid var(--edge);border-radius:0;font-weight:500;overflow-wrap:anywhere}
+.line:last-child{border-radius:0 0 22px 22px}
+.legend{min-height:0;font-size:12px}
+.line small{grid-column:2/-1;color:#ffbe80;text-transform:none;letter-spacing:0}
+.chosen{background:#27321f}
+.person{font-weight:800}
+.person b{display:grid;place-items:center;border-radius:50%;width:36px;height:36px;flex:none;background:#363940}
+.chosen .person b{color:#182014;background:var(--lime)}
+em{font-style:normal;font-size:12px;font-weight:800}
+.wait,.warn{color:#ffc079}
+.ok,.done,.answer small,.auth small{color:var(--lime)}
+.nutrient,.exercise{border-bottom:1px solid var(--edge);padding:10px 0}
+.exercise{margin:0}
+.note{padding:14px 0;color:#ededed;white-space:pre-wrap}
+.empty{text-align:center;padding:60px 20px}
+.back{display:none}
+.auth{width:min(100%,430px);margin:10vh auto;box-shadow:0 25px 55px -30px #000}
+.auth h1{font-size:31px}
+dialog{width:min(92vw,510px);max-height:94dvh;color:white}
+dialog::backdrop{background:#050608c9}
+dialog .spread{margin-bottom:15px}
+.qr,.full{display:block;margin:auto;border-radius:12px;max-width:100%}
+.full{width:100%}
+.fields{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.fields label{margin:6px 0}
+section{max-width:560px;margin:auto}
+.hero{background:linear-gradient(90deg,#101114 0%,#10111430),url('/gym.jpg') center 38%/cover;margin:18px 0 8px;padding:26px 18px;border-radius:18px;border:1px solid var(--edge)}
+.hero small{color:var(--lime)}
+.hero h2{margin:12px 0}
+section article{margin-top:20px}
+section .exercise{display:block;width:100%;padding:14px;text-align:left;margin-bottom:6px}
+.shots{display:flex;gap:8px;margin-top:12px}
+.shots div{position:relative;width:23%}
+.shots button{padding:0;display:block}
+.shots img{display:block;width:100%;aspect-ratio:3/4;object-fit:cover;border-radius:10px}
+.remove{position:absolute;top:0;right:0;width:30px;height:30px;background:#000d;font-size:20px}
+#toast{position:fixed;bottom:26px;left:50%;transform:translateX(-50%);background:#fff;color:#161719;max-width:90vw;padding:12px 18px;border-radius:12px;box-shadow:0 8px 20px #0007}
+@media(max-width:1020px){
+.desk{display:block}.desk aside,.detail .desk article,.detail .top{display:none}
+.detail .desk aside,.back{display:block;position:static;max-height:none}
+}
+@media(max-width:650px){
+main{margin:20px auto}header{height:60px;gap:7px}strong{font-size:19px;gap:6px}i{width:28px;height:28px}
+#account span{display:none}#role{font-size:12px}
+.top{display:block}.top .actions{margin-top:15px}
+aside,section article,.auth,dialog{padding:16px}
+.line{grid-template-columns:1fr 1fr;padding:12px 14px;gap:6px}
+.line span:nth-child(2):before{content:'Упражнения · '}
+.line span:nth-child(2),.line span:nth-child(3){font-size:12px;color:var(--soft)}
+.line span:nth-child(3):after{content:' ккал'}
+.line em{grid-area:1/2;text-align:right}.line span:nth-child(2){grid-area:2/1}
+.line small{grid-column:1/-1}.legend{display:none}.tabs{padding:12px}.tabs button{font-size:12px}
+.spread{flex-wrap:wrap}h2{font-size:19px}section p{font-size:13px}
+}
