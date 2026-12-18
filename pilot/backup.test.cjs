@@ -30,6 +30,10 @@ test('Снимок живой БД, полная проверка и безоп�
       CREATE TABLE password_resets(uid INTEGER PRIMARY KEY, key TEXT UNIQUE, expires INTEGER);
       INSERT INTO users VALUES (1, 'sample', 'synthetic', 'Тренер', NULL, 10), (2, 'client', 'synthetic', 'Клиент', 1, 10);
       INSERT INTO sessions VALUES ('fake-session', 2, 1);
+      CREATE TABLE session_policy(key TEXT PRIMARY KEY REFERENCES sessions(key), yandex_only INTEGER, hard_expiry INTEGER);
+      INSERT INTO session_policy VALUES ('fake-session', 1, 1);
+      CREATE TABLE coach_backup(uid INTEGER PRIMARY KEY, digest TEXT UNIQUE);
+      INSERT INTO coach_backup VALUES (1,'fake-digest');
       INSERT INTO invites VALUES ('fake-invite', 1, 1);
       INSERT INTO password_resets VALUES (2, 'fake-reset', 1);
     `)
@@ -62,7 +66,7 @@ test('Снимок живой БД, полная проверка и безоп�
       assert.equal(restored.prepare('SELECT login FROM users WHERE id=1').get().login, 'sample')
       assert.equal(restored.prepare('PRAGMA user_version').get().user_version, 0)
       assert.equal(restored.prepare('SELECT data FROM daily WHERE rev=42').get().data, legacyReport)
-      for (const table of ['sessions', 'invites', 'password_resets']) {
+      for (const table of ['sessions', 'invites', 'password_resets', 'session_policy', 'coach_backup']) {
         assert.equal(restored.prepare('SELECT 1 FROM ' + table).get(), undefined)
         assert.ok(db.prepare('SELECT 1 FROM ' + table).get())
       }

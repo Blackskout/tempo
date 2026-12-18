@@ -12,7 +12,7 @@ const cookieValue = (req,name) => req.headers.cookie?.split(/; */)
   .find(item=>item.startsWith(name+'='))?.slice(name.length+1) || ''
 
 // Challenges belong only to this server process. A restart or restore invalidates them.
-function identity(app,{db,origin,cookie,issueSession,password,rotate,services={}}) {
+function identity(app,{db,origin,cookie,issueSession,currentSid,password,rotate,services={}}) {
   db.exec(`CREATE TABLE IF NOT EXISTS identities(
     uid INTEGER NOT NULL REFERENCES users(id),
     provider TEXT NOT NULL CHECK(provider IN ('email','telegram','yandex')),
@@ -22,11 +22,11 @@ function identity(app,{db,origin,cookie,issueSession,password,rotate,services={}
   const run=(q,...args)=>db.prepare(q).run(...args)
   const pending=new Map(), cooldown=new Map(), flows=new Map()
   const lookup=(provider,subject)=>one(
-    'SELECT u.id,u.pass FROM users u JOIN identities i ON i.uid=u.id WHERE i.provider=? AND i.subject=? AND u.disabled=0',
+    'SELECT u.id,u.pass FROM users u JOIN identities i ON i.uid=u.id WHERE i.provider=? AND i.subject=? AND u.disabled=0 AND u.pass IS NOT NULL',
     provider,subject)
   const sid=req=>hash(cookieValue(req,cookie))
   const current=req=>one(`SELECT u.id,u.pass FROM users u JOIN sessions s ON u.id=s.uid
-     WHERE s.key=? AND s.expires>? AND u.disabled=0`,sid(req),Date.now())
+     WHERE s.key=? AND s.expires>? AND u.disabled=0 AND u.pass IS NOT NULL`,currentSid(req),Date.now())
   async function confirmPassword(req) {
     const user=current(req)
     if(!user)fail('Войди заново',401)

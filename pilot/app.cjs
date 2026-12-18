@@ -22,7 +22,12 @@ if (!Number.isFinite(expiresAt) || (expiresAt && !path.basename(fs.realpathSync(
 fs.mkdirSync(root,{recursive:true})
 const services=expiresAt?{}:require('./services.cjs').load(root)
 // A fixed HTTPS origin may only be forwarded by a local reverse proxy.
-const proxy=process.argv[6]==='proxy'
+const yandexOnly=process.argv[6]==='yandex'
+const proxy=yandexOnly||process.argv[6]==='proxy'
+if(yandexOnly){
+ if(!services.yandex)throw Error('Настройте Яндекс ID перед запуском')
+ services.yandexOnly=true
+}
 if(proxy&&(!services.base||lan||expiresAt))throw Error('Укажи доверенный HTTPS-адрес, отключи LAN и туннель')
 const file=path.join(root,'pilot.db')
 const db=new DatabaseSync(file),app=express()
@@ -38,6 +43,7 @@ if (!one('PRAGMA user_version').user_version && one("SELECT 1 FROM sqlite_schema
   } finally {copy.close()}
 }
 const store=require('./store.cjs').init(db)
+if(yandexOnly)require('./entry.cjs').checkReady(db)
 if(!one('SELECT id FROM users WHERE coach IS NULL')){
  const key=token()
  run('DELETE FROM invites WHERE coach IS NULL')
@@ -58,7 +64,7 @@ function origin(req){
  const h=req.headers.host
  if(lan&&req.socket.localAddress===lan)
   return h===homeURL.slice(7)&&req.socket.remoteAddress.startsWith('192.168.0.')?homeURL:''
- if(h===local.slice(7))return local
+ if(!yandexOnly&&h===local.slice(7))return local
  if(proxy&&req.socket.remoteAddress==='127.0.0.1'&&services.base==='https://'+h&&req.headers['x-forwarded-proto']==='https')return services.base
  const file=path.join(root,'origin')
  if(fs.existsSync(file)){

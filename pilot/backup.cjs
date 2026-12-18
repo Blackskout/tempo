@@ -52,6 +52,8 @@ function checkColumns(db, version) {
   if (table.get('password_resets')) expected.password_resets = 'uid key expires'
   if (table.get('draft_scopes')) expected.draft_scopes = 'uid scope'
   if (table.get('identities')) expected.identities = 'uid provider subject'
+  if (table.get('session_policy')) expected.session_policy = 'key yandex_only hard_expiry'
+  if (table.get('coach_backup')) expected.coach_backup = 'uid digest'
   const columns = db.prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid')
   for (const [name, required] of Object.entries(expected)) {
     if (!table.get(name)) throw Error('Нет таблицы ТЕМП ' + name)
@@ -77,7 +79,7 @@ function validateAndRevoke(file) {
     if (version !== 0 && version !== 1) throw Error('Неизвестная версия базы ТЕМП')
     checkColumns(db, version)
     db.exec('BEGIN IMMEDIATE')
-    for (const name of ['draft_scopes', 'password_resets', 'sessions', 'invites']) {
+    for (const name of ['draft_scopes', 'password_resets', 'session_policy', 'sessions', 'invites', 'coach_backup']) {
       if (table.get(name)) db.exec('DELETE FROM ' + name)
     }
     db.exec('COMMIT')

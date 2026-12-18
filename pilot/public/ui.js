@@ -38,9 +38,25 @@ async function api(url,data,stamp=''){
  document.body.classList.remove('lost')
  return value
 }
-function auth(){
+async function auth(){
  $('#account').innerHTML='';$('#role').textContent='Пилот'
+ const ticket=version
+ main.textContent='Загружаю способы входа…'
+ let methods
+ try{
+  methods=await identityUI.options()
+  if(ticket!==version||state)return
+  if(methods.yandexOnly)return await entryUI.signIn()
+ }catch(err){
+  if(ticket!==version||state)return
+  main.innerHTML='<div class="auth"><p role="alert">'+esc(err.message)+'</p>'+btn('retry','Повторить')+'</div>'
+  main.querySelector('button').onclick=auth
+  return
+ }
+ entryUI.result(false)
  main.innerHTML='<div class="auth"><form id="auth"><small>ТЕМП / ЛИЧНЫЙ КАБИНЕТ</small><h1>'+(code?'Создать аккаунт':'Войти')+'</h1><p>Тестовая версия · только вымышленные данные</p>'+(code?'<label>Имя<input name="name" maxlength="36" required></label>':'')+'<label>Логин<input autocomplete="username" name="login" minlength="3" maxlength="40" required></label><label>Пароль<input name="password" type="password" autocomplete="'+(code?'new':'current')+'-password" minlength="10" required placeholder="От 10 символов"></label><button class="primary">'+(code?'Зарегистрироваться':'Войти')+'</button><p>'+(code?'Используй отдельный тестовый пароль.':'Первый вход — по приглашению.')+'</p></form></div>'
+ identityUI.signIn($('#auth'),methods)
+ $('#auth').dataset.methods='ready'
 }
 const byId=()=>state?.rows.find(p=>p.id===selected)
 
@@ -272,7 +288,7 @@ document.onclick=async e=>{
   if(action==='invite'||action==='signin'){
    modal.replaceChildren()
    const r=await api(action==='invite'?'invite':'address',{})
-   const description=action==='invite'?'Новый клиент · одноразовая регистрация на 30 минут.':'Для клиента с аккаунтом. Войди со своим логином и паролем.'
+   const description=action==='invite'?'Новый клиент · одноразовая регистрация на 30 минут.':'Для клиента с аккаунтом. Отсканируй код и войди в ТЕМП.'
    show('<div class="spread"><h2>'+(action==='invite'?'Приглашение':'Вход по QR')+'</h2>'+close()+'</div><p>'+description+'</p><p>Если ссылка перестала работать, отсканируй обновлённый код.</p><img class="qr" src="'+r.qr+'" alt="QR для клиента"><input readonly id="link" value="'+esc(r.url)+'">'+btn('copy','Копировать ссылку','primary'))
   }
   if(action==='copy'){
@@ -319,7 +335,7 @@ window.addEventListener('beforeunload',e=>{
  if(drafts?.unsafe||drafts?.pending||saving||changedPlan()){e.preventDefault();e.returnValue=''}
 })
 if(code)auth()
-else {main.textContent='Загружаю…';refresh(true)}
+else {main.textContent='Загружаю…';refresh(true).then(ok=>{if(ok)entryUI.signedIn()})}
 window.addEventListener('online',()=>{if(state&&!saving&&!reading&&!modal.open)refresh(true,dirty?state.d:viewDay)})
 window.addEventListener('offline',()=>document.body.classList.add('lost'))
 setInterval(()=>{if(state)refresh()},location.protocol==='http:'?2300:10000)

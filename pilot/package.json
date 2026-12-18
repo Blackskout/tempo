@@ -3,7 +3,7 @@
   "scripts": {
     "start": "node app.cjs",
     "test": "node --test *.test.cjs && npm run test:browser",
-    "test:browser": "node test.cjs && node resilience.cjs && node journey.cjs && node identity-browser.cjs"
+    "test:browser": "node test.cjs && node resilience.cjs && node journey.cjs && node identity-browser.cjs && node entry-browser.cjs"
   },
   "dependencies": {
     "@tesseract.js-data/rus": "^1.0.0",

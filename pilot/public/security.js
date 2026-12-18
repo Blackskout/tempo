@@ -1,11 +1,4 @@
 (() => {
-  function signInMethods() {
-    const form=document.querySelector('#auth')
-    if(!form || form.dataset.methods)return
-    form.dataset.methods='loading'
-    identityUI.signIn(form).then(()=>{form.dataset.methods='ready'})
-  }
-  new MutationObserver(signInMethods).observe(document.querySelector('main'),{childList:true})
   async function settings() {
     const [security,methods]=await Promise.all([api('security'),identityUI.options()])
     if(!security||!state)return
@@ -14,14 +7,14 @@
       new Date(s.expires).toLocaleString('ru-RU')+'</p>').join('')
     const clients=blocked.map(p=>'<button type="button" data-act="enable" data-id="'+p.id+'">Вернуть доступ · '+esc(p.name)+'</button>').join('')
     show('<div class="spread"><h2>Безопасность</h2>'+close()+'</div>'+
-      identityUI.links(methods,links)+'<h3>Сеансы</h3>'+rows+
+      (methods.yandexOnly?entryUI.settings(security):identityUI.links(methods,links))+'<h3>Сеансы</h3>'+rows+
       (sessions.length>1?btn('revoke','Выйти на других устройствах'):'')+
       (clients?'<h3>Отключённые клиенты</h3>'+clients:''))
   }
   document.addEventListener('click',async e=>{
     const button=e.target.closest('button[data-act]')
     const action=button?.dataset.act
-    if(!['recover','email-resend','manual-recover','security','access','enable','revoke'].includes(action))return
+    if(!['recover','email-resend','manual-recover','security','backup','access','enable','revoke'].includes(action))return
     e.stopImmediatePropagation()
     if(action==='email-resend'||action==='recover'&&button.dataset.email==='yes')return identityUI.recover()
     if(action==='recover'||action==='manual-recover'){
@@ -35,6 +28,7 @@
     if(!state||saving||reading)return
     button.disabled=true
     try {
+      if(action==='backup')return await entryUI.backup()
       if(action==='security')return await settings()
       if(action==='revoke'){
         await api('signout-others',{})
@@ -47,7 +41,7 @@
       modal.close()
       await refresh(true)
       toast(disabled?'Доступ отключён. Вернуть его можно в разделе сеансов.':'Доступ восстановлен')
-    } catch(err){toast(err.message)}
+    } catch(err){if(modal.open)toastInDialog(err.message);else toast(err.message)}
     finally{button.disabled=false}
   },true)
   document.addEventListener('submit',async e=>{

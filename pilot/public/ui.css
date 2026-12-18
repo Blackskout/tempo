@@ -138,3 +138,11 @@ h1,.hero,.exercise,#account{overflow-wrap:anywhere}
  .identity-row{flex-wrap:wrap}
  .auth{margin:18px auto}
 }
+#entry details{border-block:1px solid var(--edge);margin:18px 0}
+#entry summary{cursor:pointer;padding:14px 0;font-weight:800;font-size:14px}
+#entry .entry-check{display:flex;align-items:center;gap:10px;color:inherit;min-height:36px}
+#entry input[type=checkbox]{flex:none;width:20px;height:20px;padding:0;margin:0;accent-color:var(--lime)}
+#entry .warn:empty{display:none}
+.pilot-note{font-size:12px;margin:16px 0 0;text-align:center}
+#backupCode{display:block;user-select:all;overflow-wrap:anywhere;font-size:17px;color:var(--lime);padding:16px;background:#101114;border-radius:12px;margin-top:12px}
+.pilot-note a{color:inherit;text-underline-offset:3px}

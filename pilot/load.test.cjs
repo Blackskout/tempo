@@ -28,7 +28,7 @@ function seed(directory, sid, date) {
   const db = new DatabaseSync(path.join(directory, 'pilot.db'))
   try {
     const store = init(db)
-    const user = db.prepare('INSERT INTO users(id,name,coach) VALUES(?,?,?)')
+    const user = db.prepare("INSERT INTO users(id,name,coach,pass) VALUES(?,?,?,'fixture')")
     user.run(1, 'Тренер', null)
     db.prepare('INSERT INTO sessions VALUES(?,?,?)').run(hash(sid), 1, Date.now() + 600000)
     // Opaque payloads stand in for photos. This benchmark never decodes an image.

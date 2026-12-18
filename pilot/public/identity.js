@@ -8,16 +8,6 @@ const identityUI = (() => {
   if (outcome !== null) {
     result.searchParams.delete('identity')
     history.replaceState(null,'',result.pathname+result.search+result.hash)
-    window.addEventListener('DOMContentLoaded',()=>{
-      if (code) return
-      const messages = new Map([
-        ['linked','Способ входа привязан.'],
-        ['login','Вход выполнен.'],
-        ['failed','Не удалось подтвердить вход. Попробуй ещё раз.'],
-        ['unknown','Этот аккаунт ещё не привязан. Войди по паролю и открой «Безопасность».']
-      ])
-      if (messages.has(outcome)) toast(messages.get(outcome))
-    })
   }
 
   async function options() {
@@ -25,14 +15,13 @@ const identityUI = (() => {
     // failed configuration request to sign out or redraw an active account.
     try {
       const response=await fetch('/identity',{signal:AbortSignal.timeout(6000)})
-      if (!response.ok) return {}
+      if (!response.ok) throw Error()
       const values=await response.json()
-      return Object.fromEntries(Object.keys(names).map(key=>[key,values[key]===true]))
-    } catch { return {} }
+      return Object.fromEntries([...Object.keys(names),'yandexOnly'].map(key=>[key,values[key]===true]))
+    } catch { throw Error('Не удалось загрузить способы входа. Проверь подключение.') }
   }
 
-  async function signIn(form) {
-    const methods=await options()
+  function signIn(form,methods) {
     if (!form.isConnected) return
     if (form.querySelector('[name=name]')) {
       if (Object.values(methods).some(Boolean)) {
@@ -183,7 +172,7 @@ const identityUI = (() => {
     } finally { form.inert=false }
   },true)
   document.querySelector('dialog').addEventListener('close',event=>{
-    if (!event.target.open&&event.target.querySelector('.identity-form, #recovery')) event.target.replaceChildren()
+    if (!event.target.open&&event.target.querySelector('.identity-form, #recovery, #backupCode')) event.target.replaceChildren()
   })
-  return {options,signIn,links,recover}
+  return {options,signIn,links,recover,outcome,redirect}
 })()

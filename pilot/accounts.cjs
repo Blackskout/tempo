@@ -14,11 +14,8 @@ function accounts(app, {db, origin, local, customerURL, cookie, services}) {
   for (const table of ['password_resets','sessions','invites']) run('DELETE FROM '+table+' WHERE expires<=?',Date.now())
   const limit=rateLimit({windowMs:60000,limit:18,validate:false})
   const small=express.json({limit:'3kb'})
-  function issueSession(req,res,uid) {
-    const sid=token()
-    run('INSERT INTO sessions VALUES(?,?,?)',hash(sid),uid,Date.now()+86400000)
-    res.cookie(cookie,sid,{sameSite:'lax',httpOnly:true,secure:origin(req).startsWith('https://'),maxAge:86400000})
-  }
+  const yandexOnly=services?.yandexOnly===true
+  const session=require('./sessions.cjs').sessions(db,{cookie,origin,yandexOnly})
   function rotate(uid,pass) {
       run('UPDATE users SET pass=? WHERE id=? AND disabled=0',pass,uid)
       run('DELETE FROM sessions WHERE uid=?',uid)
@@ -27,13 +24,15 @@ function accounts(app, {db, origin, local, customerURL, cookie, services}) {
       run('DELETE FROM draft_scopes WHERE uid=?',uid)
       identity.revoke(uid)
   }
-  const identity=require('./identity.cjs').identity(app,{db,origin,cookie,issueSession,password,rotate,services})
+  const install=yandexOnly?require('./entry.cjs').entry:require('./identity.cjs').identity
+  const identity=install(app,{db,origin,cookie,issueSession:session.issueSession,currentSid:session.currentSid,password,rotate,services})
+  if(yandexOnly)app.post(['/auth','/reset'],(req,res)=>res.sendStatus(403))
   app.post('/reset',limit,small,async(req,res)=>{
     const code=hash(text(req.body.code,64)),pw=text(req.body.password,100)
     if(pw.length<10)fail('Пароль от 10 символов')
     const salt=token(),pass=salt+':'+await password(pw,salt)
     transaction(db,()=>{
-      const record=one('SELECT uid FROM password_resets WHERE key=? AND expires>?',code,Date.now())
+      const record=one('SELECT uid FROM password_resets JOIN users ON users.id=uid WHERE key=? AND expires>? AND pass IS NOT NULL AND disabled=0',code,Date.now())
       if(!record)fail('Код недействителен или истёк')
       rotate(record.uid,pass)
     })
@@ -59,15 +58,15 @@ function accounts(app, {db, origin, local, customerURL, cookie, services}) {
     u=one('SELECT * FROM users WHERE login=?',login)
    }else{
     const [salt,digest]=(u?.pass||token()+':'+'0'.repeat(128)).split(':')
-    if(!crypto.timingSafeEqual(Buffer.from(await password(pw,salt)),Buffer.from(digest))||!u)fail('Проверь логин и пароль')
+    if(!crypto.timingSafeEqual(Buffer.from(await password(pw,salt)),Buffer.from(digest))||!u?.pass)fail('Проверь логин и пароль')
    }
    if(!one('SELECT id FROM users WHERE id=? AND pass=? AND disabled=0',u.id,u.pass))fail('Проверь данные для входа')
-   issueSession(req,res,u.id)
+   session.issueSession(req,res,u.id)
    res.json({})
   })
   app.use((req,res,next)=>{
-   req.sid=hash(req.headers.cookie?.split(/; */).find(item=>item.startsWith(cookie+'='))?.slice(cookie.length+1)||'')
-   req.user=one('SELECT u.id,name,coach,tol FROM users u JOIN sessions s ON s.uid=u.id WHERE s.key=? AND u.disabled=0 AND s.expires>?',req.sid,Date.now())
+   req.sid=session.sid(req)
+   req.user=session.user(req.sid)
    if(!req.user)return res.sendStatus(401)
    let item=one('SELECT scope FROM draft_scopes WHERE uid=?',req.user.id)
    if(!item){
@@ -80,11 +79,15 @@ function accounts(app, {db, origin, local, customerURL, cookie, services}) {
   app.use(express.json({limit:'4mb'}))
   // Auth may have changed during an upload. Recheck after the last byte.
   app.use((req,res,next)=>{
-    if(req.method==='POST' && !one(
-      'SELECT 1 FROM sessions s JOIN users u ON s.uid=u.id WHERE s.key=? AND s.uid=? AND s.expires>? AND u.disabled=0',
-      req.sid,req.user.id,Date.now()))return res.sendStatus(401)
+    if(req.method==='POST' && session.user(req.sid)?.id!==req.user.id)return res.sendStatus(401)
     next()
   })
+  // Periodic reads and automatic /address refresh must not extend a session.
+  app.post(['/activity','/save','/invite','/access','/signout-others'],(req,res,next)=>{
+    session.touch(req,res)
+    next()
+  })
+  app.post('/activity',(req,res)=>res.status(204).end())
   app.post('/logout',(req,res)=>{run('DELETE FROM sessions WHERE key=?',req.sid);res.clearCookie(cookie).json({})})
   app.post('/invite',async(req,res)=>{
    if(req.user.coach)fail('Только для тренера',403)
@@ -103,10 +106,9 @@ function accounts(app, {db, origin, local, customerURL, cookie, services}) {
    res.json({url:link,qr:await QR.toDataURL(link,{width:280})})
   })
   app.get('/security',(req,res)=>{
-    const sessions=db.prepare('SELECT expires,key=? AS current FROM sessions WHERE uid=? AND expires>? ORDER BY expires DESC')
-      .all(req.sid,req.user.id,Date.now())
+    const sessions=session.active(req.sid,req.user.id)
     const blocked=db.prepare('SELECT id,name FROM users WHERE coach=? AND disabled=1').all(req.user.id)
-    res.json({sessions,blocked,links:identity.links(req.user.id)})
+    res.json({sessions,blocked,links:identity.links(req.user.id),backupReady:yandexOnly?identity.backupReady(req.user.id):undefined})
   })
   app.post('/signout-others',(req,res)=>{
     run('DELETE FROM sessions WHERE uid=? AND key<>?',req.user.id,req.sid)
