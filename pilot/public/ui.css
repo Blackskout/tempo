@@ -174,3 +174,17 @@ dialog:has(#schedule){width:min(94vw,640px)}
  .schedule-tools{flex-wrap:wrap}
  #schedule .schedule-tools button{padding:12px 7px;font-size:13px}
 }
+.review-row{width:100%;margin-top:8px;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;text-align:left;overflow-wrap:anywhere}
+.review-row span{color:var(--lime);font-size:13px}
+.week{border:none;margin:18px 0 0;padding:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:4px;min-width:0}
+.week legend{color:var(--soft);font-size:13px}
+.week label{margin:8px 0 0;position:relative;cursor:pointer}
+.week input{position:absolute;opacity:0;width:100%;height:100%;margin:0;cursor:pointer}
+.week span{display:block;text-align:center;padding:11px 0;border-radius:10px;background:#282a30;font-weight:800}
+.week input:checked+span{background:#30471d;color:var(--lime)}
+.week input:focus-visible+span{outline:2px solid white}
+.week p{grid-column:1/-1;font-size:12px}
+.session-body .check{display:flex;align-items:center;gap:9px;cursor:pointer;color:white}
+.check input{width:20px;height:20px;accent-color:var(--lime);margin:0}
+.session-body :is(.rest-report,.training){grid-column:1/-1}
+.session-body:has([name=rest]:checked) .training,.session-body:not(:has([name=rest]:checked)) .rest-report{display:none}

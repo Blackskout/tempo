@@ -1,0 +1,97 @@
+const test=require('node:test')
+const assert=require('node:assert/strict')
+const {DatabaseSync}=require('node:sqlite')
+const {once}=require('node:events')
+const express=require('express')
+const {day}=require('./common.cjs')
+
+async function fixture(t){
+ const db=new DatabaseSync(':memory:'),store=require('./store.cjs').init(db),app=express()
+ db.exec("INSERT INTO users(name,coach) VALUES('A',NULL),('B',1),('C',NULL),('D',3)")
+ for(const id of [2,4])require('./reporting.cjs').enrol(db,id)
+ app.use(express.json(),(req,res,next)=>{
+  req.user={...db.prepare('SELECT * FROM users WHERE id=?').get(+req.headers.actor),scope:req.headers.actor}
+  next()
+ })
+ require('./routes.cjs').routes(app,{db,store})
+ app.use((err,req,res,next)=>res.status(err.codeStatus||500).json({error:err.message}))
+ const s=app.listen(0,'127.0.0.1')
+ t.after(()=>{s.close();db.close()})
+ await once(s,'listening')
+ async function call(actor,path='state',body,status=200,headers={}){
+  const r=await fetch('http://127.0.0.1:'+s.address().port+'/'+path,{headers:{actor,'Content-Type':'application/json',...headers},method:body?'POST':'GET',body:body&&JSON.stringify(body)})
+  assert.equal(r.status,status,path)
+  return r.status===204?null:r.json()
+ }
+ const save=(actor,props,status)=>call(actor,'save',{id:2,day:day(),rev:store.load(2,props.day??day()).rev,...props},status)
+ return {call,db,store,save}
+}
+const yesterday=new Date(Date.parse(day())-86400000).toISOString().slice(0,10)
+const photo={action:'report',images:['data:image/jpeg;base64,/9j/2Q=='],note:'Фото',values:[null,null,null,null]}
+
+test('Previous days, enrollment, queue visibility and corrections',async t=>{
+ const {call,db,save}=await fixture(t)
+ assert.deepEqual((await call(1,'state?day='+yesterday)).rows,[])
+ await call(2,'state?day='+yesterday,null,400)
+ await save(2,{...photo,day:yesterday},400)
+ db.prepare('UPDATE enrolment SET since=? WHERE uid=2').run(yesterday)
+ const before=await call(1)
+ await save(2,{...photo,day:yesterday})
+ const changed=await call(1,'state',null,200,{'X-Version':before.stamp,'X-Tempo-Delta':'1'})
+ assert.equal(changed.queue[0].day,yesterday)
+ assert.deepEqual(changed.rows,[])
+ for(const actor of [2,3,4])assert.deepEqual((await call(actor)).queue,[])
+ await save(1,{action:'reply',reply:'ok',day:yesterday})
+ assert.deepEqual((await call(1)).queue,[])
+ await save(2,{...photo,note:'Исправлено',day:yesterday})
+ assert.equal((await call(1)).queue.length,1)
+ db.exec('UPDATE users SET disabled=1 WHERE id=2')
+ assert.deepEqual((await call(1)).queue,[])
+})
+
+test('Empty and partial KБЖУ require a photo, missing values remain null',async t=>{
+ const {call,save}=await fixture(t)
+ await save(2,{...photo,images:[]},400)
+ await save(2,{...photo,values:[null,-2,null,null]},400)
+ await save(2,photo)
+ assert.deepEqual((await call(1)).rows[0].values,photo.values)
+ const values=[1800,null,0,null]
+ await save(2,{...photo,values})
+ assert.deepEqual((await call(1)).rows[0].values,values)
+})
+
+test('Rest overrides weekly policy and clearing rest returns to the weekly rule',async t=>{
+ const {call,save,db}=await fixture(t)
+ const plan={action:'plan',title:'',ex:[],goal:[2000,110,60,220]}
+ await save(1,{...plan,mask:128},400)
+ await save(1,{...plan,mask:0})
+ assert.equal((await call(2)).rows[0].expected,false)
+ db.prepare('UPDATE enrolment SET since=? WHERE uid=2').run(yesterday)
+ assert.equal((await call(2,'state?day='+yesterday)).rows[0].expected,true)
+ const set=async sessions=>call(1,'program/2',{stamp:(await call(1,'program/2')).stamp,sessions})
+ for(const required of [true,false,true]){
+  await set([{date:day(),rest:true,required,ex:[]}])
+  const p=(await call(2)).rows[0]
+  assert.equal(p.rest,true)
+  assert.equal(p.expected,required)
+  assert.equal(p.ex.length,0)
+ }
+ await set([])
+ assert.equal((await call(2)).rows[0].expected,false)
+ await save(1,{...plan,mask:127})
+ assert.equal((await call(1)).rows[0].expected,true)
+})
+
+test('Legacy profile starts with first available day, never a future appointment',t=>{
+ const db=new DatabaseSync(':memory:')
+ t.after(()=>db.close())
+ const init=require('./store.cjs').init
+ const store=init(db)
+ db.exec("INSERT INTO users(name,coach) VALUES('A',NULL),('B',1),('C',1)")
+ const future=new Date(Date.parse(day())+86400000).toISOString().slice(0,10)
+ for(const [id,d] of [[2,yesterday],[3,future]])store.save(id,d,{...store.load(id,d),title:'Тренировка',ex:['Жим']})
+ init(db)
+ const reports=require('./reporting.cjs').reporting(db)
+ assert.equal(reports.since(2),yesterday)
+ assert.equal(reports.since(3),day())
+})

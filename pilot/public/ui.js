@@ -141,22 +141,38 @@ function remember(guarded=false){
   {values:labels.map((_,i)=>f.get('n'+i)),images:[...draft],note:f.get('note')}
  drafts.write(p.id,{...fields,rev},guarded)
 }
+function reviewQueue(){
+ const rows=state.queue.map(item=>{
+  const date=new Date(item.day+'T12:00Z').toLocaleDateString('ru-RU',{day:'numeric',month:'long',year:'numeric',timeZone:'Europe/Moscow'})
+  return btn('review:'+item.id+':'+item.day,'<b>'+esc(item.name)+'</b><span>'+date+' →</span>','review-row')
+ })
+ show('<div class="spread"><h2>На проверке · '+rows.length+'</h2>'+close()+'</div>'+
+  (rows.length?'<p>За все дни, сначала те, кто дольше ждёт ответа.</p>'+rows.join(''):'<p>Все отчёты проверены.</p>'))
+}
+function review(item){
+ if(!state.rows.some(x=>x.id===item.id&&x.sent&&!x.reply))return toast('Отчёт уже проверен или недоступен')
+ selected=item.id
+ filter='Все'
+ document.body.classList.add('detail')
+ render()
+ $('aside').scrollTop=0
+}
 async function changeDay(day){
  if(!state)return
  if(reading||saving){
   if($('#day'))$('#day').value=state.d
   return
  }
- if(day&&(!/^\d{4}-\d\d-\d\d$/.test(day)||day<'2020-01-01'||day>state.today)){
+ if(day&&(!/^\d{4}-\d\d-\d\d$/.test(day)||day<state.since||day>state.today)){
   $('#day').value=state.d
-  return toast('Выбери дату с 1 января 2020 года по сегодня')
+  return toast('Выбери дату с начала ведения по сегодня')
  }
  saving=true
  main.inert=true
  try{
   await drafts.settle()
   if(drafts?.unsafe&&!confirm('Черновик не сохранён. Всё равно перейти к другой дате?'))return
-  await refresh(true,day)
+  return await refresh(true,day)
  }finally{
   if(state&&$('#day'))$('#day').value=state.d
   main.inert=false;saving=false
@@ -167,8 +183,13 @@ function offsetDay(step){
  date.setUTCDate(date.getUTCDate()+step)
  return date.toISOString().slice(0,10)
 }
+function weekdays(mask){
+ return '<fieldset class="week"><legend>Дни отчётов о питании</legend>'+['Пн','Вт','Ср','Чт','Пт','Сб','Вс'].map((name,i)=>
+   '<label><input type="checkbox" name="weekday" value="'+(1<<i)+'" '+(mask&(1<<i)?'checked':'')+'><span>'+name+'</span></label>').join('')+
+   '<p>С сегодняшнего дня. Для дней отдыха действует настройка из программы.</p></fieldset>'
+}
 function plan(p){
- show('<form id="plan"><div class="spread"><h2>'+esc(p.name)+'</h2>'+close()+'</div><label>Тренировка на сегодня<input name="title" value="'+esc(p.title)+'" maxlength="100"></label><div class="actions">'+['Спина','Грудь','Ноги'].map((x,i)=>btn('sample:'+i,x)).join('')+'</div><label>По одному упражнению на строку<textarea rows="6" name="ex">'+esc(p.ex.join('\n'))+'</textarea></label><h3>Цели на сегодня</h3>'+fields(p.goal,1)+'<button class="primary">Сохранить</button></form>')
+ show('<form id="plan"><div class="spread"><h2>'+esc(p.name)+'</h2>'+close()+'</div><label>Тренировка на сегодня<input name="title" value="'+esc(p.title)+'" maxlength="100"></label><div class="actions">'+['Спина','Грудь','Ноги'].map((x,i)=>btn('sample:'+i,x)).join('')+'</div><label>По одному упражнению на строку<textarea rows="6" name="ex">'+esc(p.ex.join('\n'))+'</textarea></label><h3>Цели на сегодня</h3>'+fields(p.goal,1)+weekdays(p.mask)+'<button class="primary">Сохранить</button></form>')
  const form=$('#plan')
  form.dataset.initial=JSON.stringify([...new FormData(form)])
 }
@@ -230,10 +251,15 @@ async function save(data){
   dirty=false;modal.close()
   const previous={selected,filter,detail:document.body.classList.contains('detail')}
   if(action==='reply'){
-   const next=state.rows.find(x=>x!==p&&x.sent&&!x.reply)
-   if(next){selected=next.id;filter='На проверке'}else{filter='Все';document.body.classList.remove('detail')}
+   filter='Все'
+   document.body.classList.remove('detail')
   }
   const updated=await refresh(true,day)
+  if(updated&&action==='reply'&&state.queue.length){
+   const next=state.queue[0]
+   if(next.day===day||await refresh(true,next.day))review(next)
+   else return toast('Ответ сохранён. Не удалось открыть следующий отчёт.')
+  }
   if(!updated&&state&&action==='reply'){
    selected=previous.selected;filter=previous.filter
    document.body.classList.toggle('detail',previous.detail)
@@ -259,13 +285,13 @@ document.onsubmit=async e=>{
    finally{saving=false}
   }
   if(id==='reply')await save({action:id,reply:v.reply})
-  if(id==='report')await save({action:id,note:v.note,values:num(f),images:draft})
+  if(id==='report')await save({action:id,note:v.note,values:labels.map((_,i)=>v['n'+i]===''?null:Number(v['n'+i])),images:draft})
   if(id==='tol')await save({action:id,tol:+v.tol})
   if(id==='plan'){
    const p=byId(),title=v.title.trim(),ex=v.ex.split('\n').map(s=>s.trim()).filter(Boolean)
    if(e.target.dataset.changed&&!confirm('Заменить обновлённый план и цели значениями из формы?'))return
    if(p.done.length&&(p.title!==title||JSON.stringify(ex)!==JSON.stringify(p.ex))&&!confirm('Отметки сохранятся. Выполненные строки, которые изменены или убраны, останутся в истории дня. Продолжить?'))return
-   await save({action:id,title,ex,goal:num(f),confirm:true})
+   await save({action:id,title,ex,goal:num(f),mask:f.getAll('weekday').reduce((m,x)=>m|Number(x),0),confirm:true})
   }
  }catch(err){if(modal.open)toastInDialog(err.message);else toast(err.message)}
 }
@@ -295,6 +321,19 @@ document.onclick=async e=>{
    if(drafts.unsafe&&!confirm('Черновик не сохранён на устройстве. Выйти?'))return
    await api('logout',{})
    clearSession()
+   return
+  }
+  if(action==='queue'){
+   await drafts.settle()
+   if(drafts?.unsafe&&!confirm('Черновик не сохранён. Перейти к очереди?'))return
+   if(await refresh(true,state.d))reviewQueue()
+   return
+  }
+  if(action==='review'){
+   const item=state.queue.find(x=>x.id===+v&&x.day===cmd.split(':')[2])
+   if(!item)return
+   modal.close()
+   if(await changeDay(item.day))review(item)
    return
   }
   if(action==='previous'||action==='next')return changeDay(offsetDay(action==='previous'?-1:1))
@@ -346,7 +385,7 @@ document.onclick=async e=>{
      const values=await recognize(img)
      if(values.some(n=>n!==null))found.push({i,values})
     }
-    show('<div class="spread"><h2>Проверь КБЖУ</h2>'+close()+'</div><p>Снимки не суммируются. Выбери дневной итог. Пропуски заполни вручную.</p>'+(found.map(({i,values})=>'<h3>Снимок '+(i+1)+'</h3>'+btn('apply:'+JSON.stringify(values),values.map((n,j)=>labels[j]+' '+(n??'—')).join(' · '))).join('')||'<p>Не удалось прочитать цифры. Введи их вручную.</p>'))
+    show('<div class="spread"><h2>Проверь КБЖУ</h2>'+close()+'</div><p>Снимки не суммируются. Выбери дневной итог. Пропуски можно оставить пустыми.</p>'+(found.map(({i,values})=>'<h3>Снимок '+(i+1)+'</h3>'+btn('apply:'+JSON.stringify(values),values.map((n,j)=>labels[j]+' '+(n??'—')).join(' · '))).join('')||'<p>Не удалось прочитать цифры. Можно отправить только фото.</p>'))
    }finally{reading=false;files()}
   }
   if(action==='apply'){

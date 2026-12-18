@@ -52,7 +52,8 @@ function accounts(app, {db, origin, local, customerURL, cookie, services}) {
     if(!invite)fail('Ссылка использована или истекла')
     if(one('SELECT id FROM users WHERE login=?',login))fail('Логин занят')
 
-     run('INSERT INTO users(login,pass,name,coach) VALUES(?,?,?,?)',login,pass,name,invite.coach)
+     const created=run('INSERT INTO users(login,pass,name,coach) VALUES(?,?,?,?)',login,pass,name,invite.coach)
+      if(invite.coach)require('./reporting.cjs').enrol(db,created.lastInsertRowid)
      run('DELETE FROM invites WHERE key=?',invite.key)
     })
     u=one('SELECT * FROM users WHERE login=?',login)

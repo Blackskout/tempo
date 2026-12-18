@@ -1,13 +1,13 @@
 const {day,dateKey,text,hash,fail}=require('./common.cjs')
 
 module.exports=function program(app,{db,store,access,revise}){
-  const query=db.prepare(`SELECT day,title,exercises,completed FROM workouts
-    WHERE uid=? AND day>=? AND (title<>'' OR exercises<>'[]') ORDER BY day`)
+  const query=db.prepare(`SELECT day,title,exercises,completed,required FROM workouts LEFT JOIN rest_days USING(uid,day)
+    WHERE uid=? AND day>=? AND (required IS NOT NULL OR title<>'' OR exercises<>'[]') ORDER BY day`)
   function read(id){
     const today=day()
     const last=new Date(Date.parse(today)+180*86400000).toISOString().slice(0,10)
     const sessions=query.all(id,today).map(r=>({
-      date:r.day,title:r.title,ex:JSON.parse(r.exercises),done:JSON.parse(r.completed)
+      date:r.day,...(r.required===null?{}:{rest:true,required:Boolean(r.required)}),title:r.title,ex:JSON.parse(r.exercises),done:JSON.parse(r.completed)
     }))
     return {today,last,sessions,stamp:hash(JSON.stringify([id,today,sessions]))}
   }
@@ -28,6 +28,11 @@ module.exports=function program(app,{db,store,access,revise}){
       for(const s of body.sessions){
         const date=dateKey(s?.date,current.last)
         if(date<current.today||next.has(date))fail('Выбери разные даты, начиная с сегодняшнего дня')
+        if(s.rest===true){
+          if(typeof s.required!=='boolean'||s.ex?.length)fail('Проверь параметры отдыха')
+          next.set(date,{title:'День отдыха',ex:[],rest:true,required:s.required})
+          continue
+        }
         if(!Array.isArray(s.ex)||s.ex.length>40)fail('До 40 упражнений за занятие')
         const title=text(s.title,100),ex=s.ex.map(x=>text(x,160)).filter(Boolean)
         if(!title||!ex.length)fail('Укажи название и упражнения для каждого занятия')
@@ -37,10 +42,11 @@ module.exports=function program(app,{db,store,access,revise}){
       const updates=[]
       for(const date of dates){
         const row=store.load(id,date)
-        const {title,ex}=next.get(date)??{title:'',ex:[]}
-        if(row.title===title&&JSON.stringify(row.ex)===JSON.stringify(ex))continue
+        const {title,ex,rest=false,required}=next.get(date)??{title:'',ex:[]}
+        if(Boolean(row.rest)===rest&&row.required===required&&row.title===title&&JSON.stringify(row.ex)===JSON.stringify(ex))continue
         if(row.done.length&&!body.confirm)fail('Подтверди изменение начатой тренировки')
         revise(row,title,ex)
+        Object.assign(row,{rest,required})
         updates.push([date,row])
       }
       return updates

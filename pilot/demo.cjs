@@ -18,6 +18,7 @@ function demo(app,{db,store,customerURL}){
       const role=db.prepare('INSERT INTO demo_roles VALUES(?,?,?)')
       const coach=add.run('Костя',null).lastInsertRowid
       const client=add.run('Саша',coach).lastInsertRowid
+      require('./reporting.cjs').enrol(db,client)
       role.run('coach',coach,token())
       role.run('client',client,token())
     })

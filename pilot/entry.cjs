@@ -91,6 +91,7 @@ function entry(app,{db,origin,cookie,issueSession,services,currentSid}) {
       if(!coach)return 'expired'
       if(linked)return 'conflict'
       uid=run('INSERT INTO users(name,coach) VALUES(?,?)',flow.name,coach.id).lastInsertRowid
+      require('./reporting.cjs').enrol(db,uid)
       run("INSERT INTO identities(uid,provider,subject) VALUES(?,'yandex',?)",uid,subject)
       run('DELETE FROM invites WHERE key=?',flow.key)
     }else if(flow.mode==='recover'){

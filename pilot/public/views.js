@@ -5,8 +5,8 @@ function dayPicker(){
  return `<nav class="date-bar" aria-label="День отчёта">
    <small>${title} · МСК</small>
    <div class="actions">
-     <button type="button" data-act="previous" aria-label="Предыдущий день" ${d<='2020-01-01'?'disabled':''}>←</button>
-     <input type="date" id="day" aria-label="Дата отчёта" min="2020-01-01" max="${today}" value="${d}">
+     <button type="button" data-act="previous" aria-label="Предыдущий день" ${d<=state.since?'disabled':''}>←</button>
+     <input type="date" id="day" aria-label="Дата отчёта" min="${state.since}" max="${today}" value="${d}">
      <button type="button" data-act="next" aria-label="Следующий день" ${d>=today?'disabled':''}>→</button>
      ${btn('today','Сегодня',d===today?'on':'')}
    </div>
@@ -15,17 +15,17 @@ function dayPicker(){
 const goalFor=p=>p.sent&&p.reportGoal?p.reportGoal:p.goal
 function outside(p,i){
  const goal=goalFor(p)[i]
- return p.sent&&Math.abs(p.values[i]-goal)>goal*state.u.tol/100+1e-8
+ return p.sent&&p.values[i]!=null&&Math.abs(p.values[i]-goal)>goal*state.u.tol/100+1e-8
 }
 function issues(p){
  if(!p.sent)return []
  return p.values.flatMap((v,i)=>outside(p,i)?[(v<goalFor(p)[i]?'↓ ':'↑ ')+['Ккал','Белок','Жиры','Углеводы'][i]]:[])
 }
 function tag(p){
- return !p.sent?'<em>Нет отчёта</em>':p.reply?'<em class="ok">Проверен</em>':'<em class="wait">'+(state.u.coach?'На проверке':'Проверить')+'</em>'
+ return !p.sent?(p.expected?'<em>Нет отчёта</em>':'<em>Не нужен</em>'):p.reply?'<em class="ok">Проверен</em>':'<em class="wait">'+(state.u.coach?'На проверке':'Проверить')+'</em>'
 }
 function coach(){
- const rows=state.rows,waiting=rows.filter(p=>p.sent&&!p.reply),missing=rows.filter(p=>!p.sent)
+ const rows=state.rows,waiting=rows.filter(p=>p.sent&&!p.reply),missing=rows.filter(p=>p.expected&&!p.sent)
  const tabs={'Все':rows,'На проверке':waiting,'Отклонения':rows.filter(p=>issues(p).length),'Нет отчёта':missing}
  const visible=[...tabs[filter]].sort((a,b)=>Number(!!b.sent&&!b.reply)-Number(!!a.sent&&!a.reply)||b.sent-a.sent)
  if(!visible.some(p=>p.id===selected)){
@@ -33,11 +33,12 @@ function coach(){
    selected=visible[0]?.id
  }
  const p=byId()
- const empty=rows.length?'<h2>Здесь пока пусто</h2><p>Выбери другой фильтр.</p>':'<h2>Добавь первого клиента</h2><p>Создай приглашение и отсканируй QR-код на телефоне.</p>'
+ const empty=!rows.length&&state.d<state.today?'<h2>На эту дату ещё нет клиентов</h2>':rows.length?'<h2>Здесь пока пусто</h2><p>Выбери другой фильтр.</p>':'<h2>Добавь первого клиента</h2><p>Создай приглашение и отсканируй QR-код на телефоне.</p>'
  main.innerHTML=dayPicker()+`
   <div class="spread top">
-    <div><h1>Мои клиенты</h1><p>Отчёты за день · ${rows.length-missing.length} из ${rows.length}</p></div>
+    <div><h1>Мои клиенты</h1><p>Отчёты за день · ${rows.filter(x=>x.sent).length} · Ждём ещё ${missing.length}</p></div>
     <div class="actions">
+      ${btn('queue','Все даты · на проверке '+state.queue.length,state.queue.length?'primary':'')}
       ${btn('tol','Допуск ±'+state.u.tol+'%')}${btn('signin','Вход по QR')}${state.u.demo?'':btn('invite','＋ Пригласить','primary')}
     </div>
   </div>
@@ -48,8 +49,8 @@ function coach(){
       ${visible.map(x=>`
        <button class="line ${x===p?'chosen':''}" data-act="select:${x.id}">
         <span class="person"><b>${esc(x.name[0])}</b>${esc(x.name)}</span>
-        <span>${x.ex.length?x.done.length+' из '+x.ex.length:'—'}</span>
-        <span>${x.sent?x.values[0]+' / '+goalFor(x)[0]:'—'}</span>${tag(x)}
+        <span>${x.ex.length?x.done.length+' из '+x.ex.length:x.rest?'Отдых':'—'}</span>
+        <span>${x.sent?(x.values[0]??'—')+' / '+goalFor(x)[0]:'—'}</span>${tag(x)}
         ${issues(x).length?'<small>'+issues(x).join('　')+'</small>':''}
        </button>`).join('')}
       ${visible.length?'':'<div class="empty">'+empty+'</div>'}
@@ -62,7 +63,7 @@ function draftNotice(p){
  const conflict=local&&local.rev!==p.rev
  let latest=''
  if(conflict&&p.sent){
-   latest=state.u.coach?`<p>На сервере · ${p.values.join(' / ')}</p>
+   latest=state.u.coach?`<p>На сервере · ${p.values.map(n=>n??'—').join(' / ')}</p>
     <p class="note">${esc(p.note)}</p>${shots(p.images,false,'original')}`
    :`<p class="note">Ответ на сервере · ${esc(p.reply||'ещё нет ответа')}</p>`
  }
@@ -84,7 +85,7 @@ function dayHistory(p){
  ${p.history.map(h=>h.removed?
    `<section><b>Выполнено до правки · ${esc(h.title)}</b>${h.removed.map(x=>'<p>✓ '+esc(x)+'</p>').join('')}</section>`:
    `<section><b>Ответ к версии от ${new Date(h.sent).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'})} МСК</b>
-   <p>КБЖУ · ${esc(h.values.join(' / '))}</p><p class="note">${esc(h.note)}</p><p class="note">Тренер · ${esc(h.reply)}</p></section>`).join('')}</details>`
+   <p>КБЖУ · ${esc(h.values.map(n=>n??'—').join(' / '))}</p><p class="note">${esc(h.note)}</p><p class="note">Тренер · ${esc(h.reply)}</p></section>`).join('')}</details>`
 }
 function panel(p){
  const local=drafts.read(p.id)
@@ -99,6 +100,7 @@ function panel(p){
   <h3>${esc(p.title||'Нет программы')}</h3>
   ${p.ex.map((x,i)=>'<p class="exercise">'+(p.done.includes(i)?'✓ ':'○ ')+esc(x)+'</p>').join('')}
   ${upcoming(p)}${dayHistory(p)}
+  ${!p.sent&&!p.expected?'<p>Отчёт на этот день не назначен.</p>':''}
   <h3>Питание${p.sent?' · цель при отправке':''}</h3>
   ${labels.map((l,i)=>`<div class="spread nutrient"><span>${l}</span><b class="${outside(p,i)?'warn':''}">${p.values?.[i]??'—'} / ${goalFor(p)[i]}</b></div>`).join('')}
   ${p.sent?`${shots(p.images,false)}<p class="note">${esc(p.note||'Без комментария')}</p>
@@ -123,7 +125,7 @@ function client(){
    <h1>Привет, ${esc(p.name)}!</h1>
    ${p.reply?`<article class="answer"><small>ОТВЕТ ТРЕНЕРА</small><p>${esc(p.reply)}</p></article>`:''}
    <div class="hero"><div class="spread"><small>ТРЕНИРОВКА</small>${btn('schedule','Программа')}</div>
-     <h2>${esc(p.title||(history?'Нет программы':p.upcoming?'Сегодня без тренировки':'Ждём программу'))}</h2><span>${p.done.length} из ${p.ex.length} упражнений</span>
+     <h2>${esc(p.title||(history?'Нет программы':'План пока не назначен'))}</h2>${p.ex.length?'<span>'+p.done.length+' из '+p.ex.length+' упражнений</span>':''}
    </div>
    ${p.ex.map((v,i)=>`<button type="button" data-act="tick:${i}" class="exercise ${p.done.includes(i)?'done':''}" ${history?'disabled':''}>${p.done.includes(i)?'✓ ':'○ '}${esc(v)}</button>`).join('')}
    ${upcoming(p)}${dayHistory(p)}
@@ -131,6 +133,7 @@ function client(){
      <p>Цель${p.sent?' при отправке':''} · ${goal[0]} ккал　Б ${goal[1]}　Ж ${goal[2]}　У ${goal[3]}</p>
      <form id="report">
        ${draftNotice(p)}
+       <p>${p.sent?'':p.expected?'Тренер ждёт отчёт.':'Отчёт по желанию.'} Со снимком КБЖУ можно не заполнять.</p>
        <div id="files"></div>${fields(local?.values??p.values)}
        <label>Комментарий<textarea name="note" maxlength="800">${esc(local?.note??p.note)}</textarea></label>
        ${p.reply?'<p>После обновления отчёт снова поступит на проверку. Ответ останется в истории дня.</p>':''}
@@ -141,6 +144,7 @@ function client(){
  files()
 }
 function files(){
+ for(let i=0;i<4;i++)$('#report').elements['n'+i].required=!draft.length
  $('#files').innerHTML=shots(draft,true)+(draft.length<4?'<label class="picker">＋ Добавить снимки · '+draft.length+'/4<input type="file" id="attach" multiple hidden accept="image/png,image/jpeg,image/webp"></label>':'')+(draft.length?btn('read','Распознать КБЖУ','ocr'):'')+'<p>До 4 фото по 10 МБ. Проверь цифры перед отправкой.</p>'
 }
 function render(){

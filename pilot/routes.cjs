@@ -1,6 +1,6 @@
 const {fail,text,hash,day,dateKey} = require('./common.cjs')
-function nutrients(values,min) {
-  if(!Array.isArray(values)||values.length!==4||values.some(n=>!Number.isFinite(n)||n<min||n>99999))
+function nutrients(values,min,photo=false) {
+  if(!Array.isArray(values)||values.length!==4||values.some(n=>!(photo&&n===null)&&(!Number.isFinite(n)||n<min||n>99999)))
     fail('Проверь КБЖУ')
   return values
 }
@@ -25,6 +25,11 @@ function edit(row,b,coach) {
     const changed=JSON.stringify(ex)!==JSON.stringify(row.ex)||row.title!==text(b.title,100)
     if(changed && row.done.length && b.confirm!==true)fail('Клиент уже начал тренировку')
     if(changed)revise(row,text(b.title,100),ex)
+    if(row.rest&&ex.length)row.rest=false
+    if(b.mask!==undefined){
+      if(!Number.isInteger(b.mask)||b.mask<0||b.mask>127)fail('Проверь дни отчётов')
+      row.maskChange=b.mask
+    }
     row.goal=nutrients(b.goal,1)
   } else if(coach && b.action==='reply' && row.sent) {
     if(row.reply&&row.reply!==text(b.reply,800))archiveReply(row)
@@ -43,14 +48,16 @@ function edit(row,b,coach) {
       if(jpeg.length<4||jpeg.at(-2)!==255||jpeg.at(-1)!==217)fail('Снимок повреждён')
     }
     if(row.reply)archiveReply(row)
-    Object.assign(row,{images:b.images,values:nutrients(b.values,0),note:text(b.note,800),sent:Date.now(),reply:''})
+    Object.assign(row,{images:b.images,values:nutrients(b.values,0,b.images.length>0),note:text(b.note,800),sent:Date.now(),reply:''})
   } else fail('Действие недоступно',403)
 }
 function archiveReply(row){
   row.archive={reply:row.reply,values:row.values,note:row.note,sent:row.sent}
 }
 function routes(app,{db,store}) {
-  const people=db.prepare('SELECT id,name FROM users WHERE coach=? AND disabled=0 ORDER BY id')
+  const reports=require('./reporting.cjs').reporting(db)
+  const people=db.prepare(`SELECT u.id,u.name FROM users u LEFT JOIN enrolment e ON e.uid=u.id
+    WHERE u.coach=? AND u.disabled=0 AND coalesce(e.since,?)<=? ORDER BY u.id`)
   const member=db.prepare('SELECT 1 FROM users WHERE id=? AND coach=? AND disabled=0')
   function access(u,id) {
     if(!Number.isSafeInteger(id) || (u.coach ? id!==u.id : !member.get(id,u.id)))fail('Нет доступа',403)
@@ -61,19 +68,25 @@ function routes(app,{db,store}) {
   const versions=new Map()
   app.get('/state',(req,res)=>{
     const u=req.user,today=day(),d=dateKey(req.query.day??today)
-    const list=u.coach?[{id:u.id,name:u.name}]:people.all(u.id)
+    const since=u.coach?reports.since(u.id):'2020-01-01'
+    if(d<since)fail('Эта дата раньше начала работы с тренером')
+    const list=u.coach?[{id:u.id,name:u.name}]:people.all(u.id,today,d)
+    const queue=u.coach?[]:reports.pending(u.id)
     if(d===today)for(const p of list)p.upcoming=upcoming.get(p.id,today)
     const map=new Map(list.map(p=>[p.id,JSON.stringify([p.name,store.stamp(p.id,d),p.upcoming])]))
-    const stamp=hash(JSON.stringify([u.scope,u.tol,today,d,[...map]]))
+    const stamp=hash(JSON.stringify([u.scope,u.tol,today,d,queue,[...map]]))
     const prior=req.headers['x-version']
     if(prior===stamp)return res.status(204).end()
     const base=versions.get(prior)
     const delta=!!(req.headers['x-tempo-delta']==='1'&&base&&base.scope===u.scope&&base.d===d)
     const rows=list.filter(p=>!delta||base.map.get(p.id)!==map.get(p.id))
-      .map(p=>({...p,...store.load(p.id,d)}))
+      .map(p=>{
+        const row=store.load(p.id,d)
+        return {...p,...row,...reports.schedule(p.id,d,row)}
+      })
     versions.set(stamp,{scope:u.scope,d,map})
     if(versions.size>128)versions.delete(versions.keys().next().value)
-    res.json({u,rows,d,today,stamp,delta,ids:delta?[...map.keys()]:undefined})
+    res.json({u,rows,d,today,since,queue,stamp,delta,ids:delta?[...map.keys()]:undefined})
   })
   app.get('/image/:id/:date/:key',(req,res)=>{
     const id=Number(req.params.id)
@@ -89,6 +102,7 @@ function routes(app,{db,store}) {
       return res.json({})
     }
     access(u,b.id)
+    if(d<reports.since(b.id))fail('Эта дата раньше начала работы с тренером')
     if(d!==day()&&!['reply','report'].includes(b.action))
       fail('Открой сегодняшний день для изменения тренировки',409)
     const row=store.load(b.id,d)

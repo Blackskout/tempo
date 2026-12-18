@@ -92,6 +92,8 @@ function init(db) {
       data.note = row.note
       data.sent = row.sent
     }
+    const rest=sql('SELECT required FROM rest_days WHERE uid=? AND day=?').get(id,day)
+    if(rest)Object.assign(data,{rest:true,required:Boolean(rest.required)})
     const history=sql('SELECT entry FROM day_history WHERE uid=? AND day=? ORDER BY rev DESC').all(id,day)
     if(history.length)data.history=history.map(r=>JSON.parse(r.entry))
     return data
@@ -149,6 +151,12 @@ function init(db) {
       ON CONFLICT(uid,day) DO UPDATE SET title=excluded.title, exercises=excluded.exercises,
         completed=excluded.completed, rev=excluded.rev`)
       .run(id, day, row.title, JSON.stringify(row.ex), JSON.stringify(row.done), rev)
+    if(row.maskChange!==undefined){
+      sql('INSERT INTO report_weeks VALUES(?,?,?) ON CONFLICT(uid,start) DO UPDATE SET mask=excluded.mask').run(id,day,row.maskChange)
+    }
+    if(row.rest){
+      sql('INSERT INTO rest_days VALUES(?,?,?) ON CONFLICT(uid,day) DO UPDATE SET required=excluded.required').run(id,day,Number(row.required))
+    }else if(row.rest===false)sql('DELETE FROM rest_days WHERE uid=? AND day=?').run(id,day)
     if (row.archive) {
       sql('INSERT INTO day_history VALUES(?,?,?,?)').run(id,day,rev,JSON.stringify(row.archive))
     }
@@ -193,6 +201,7 @@ function init(db) {
       }
     })
   }
+  require('./reporting.cjs').setup(db)
   return {load, save, image, stamp, batch}
 }
 
