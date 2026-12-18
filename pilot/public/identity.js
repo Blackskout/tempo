@@ -17,7 +17,7 @@ const identityUI = (() => {
       const response=await fetch('/identity',{signal:AbortSignal.timeout(6000)})
       if (!response.ok) throw Error()
       const values=await response.json()
-      return Object.fromEntries([...Object.keys(names),'yandexOnly'].map(key=>[key,values[key]===true]))
+      return Object.fromEntries([...Object.keys(names),'yandexOnly','demo'].map(key=>[key,values[key]===true]))
     } catch { throw Error('Не удалось загрузить способы входа. Проверь подключение.') }
   }
 

@@ -38,7 +38,7 @@ function coach(){
   <div class="spread top">
     <div><h1>Мои клиенты</h1><p>Отчёты за день · ${rows.length-missing.length} из ${rows.length}</p></div>
     <div class="actions">
-      ${btn('tol','Допуск ±'+state.u.tol+'%')}${btn('signin','Вход по QR')}${btn('invite','＋ Пригласить','primary')}
+      ${btn('tol','Допуск ±'+state.u.tol+'%')}${btn('signin','Вход по QR')}${state.u.demo?'':btn('invite','＋ Пригласить','primary')}
     </div>
   </div>
   <div class="desk">
@@ -79,7 +79,7 @@ function panel(p){
    ${btn('back','← Список','back')}<h2>${esc(p.name)}</h2>
    <div class="actions">
     ${state.d===state.today?btn('plan','Программа и цели'):''}
-    <button type="button" data-act="access" data-id="${p.id}">Доступ</button>
+    ${state.u.demo?'':`<button type="button" data-act="access" data-id="${p.id}">Доступ</button>`}
    </div>
   </div>
   <h3>${esc(p.title||'Нет программы')}</h3>
@@ -128,8 +128,8 @@ function files(){
 }
 function render(){
  if(!state)return
- $('#role').textContent=state.u.coach?'Клиент':'Тренер'
- $('#account').innerHTML='<span>'+esc(state.u.name)+'</span>'+btn('security','Безопасность')+btn('logout','Выйти')
+ $('#role').textContent=(state.u.demo?'Демо · ':'')+(state.u.coach?'Клиент':'Тренер')
+ $('#account').innerHTML='<span>'+esc(state.u.name)+'</span>'+(state.u.demo?btn('logout','Сменить роль'):btn('security','Безопасность')+btn('logout','Выйти'))
  state.u.coach?client():coach()
  draftStatus()
 }

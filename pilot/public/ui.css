@@ -146,3 +146,7 @@ h1,.hero,.exercise,#account{overflow-wrap:anywhere}
 .pilot-note{font-size:12px;margin:16px 0 0;text-align:center}
 #backupCode{display:block;user-select:all;overflow-wrap:anywhere;font-size:17px;color:var(--lime);padding:16px;background:#101114;border-radius:12px;margin-top:12px}
 .pilot-note a{color:inherit;text-underline-offset:3px}
+.demo button{display:block;width:100%;margin:14px 0;padding:16px 20px;text-align:left;font-size:17px}
+.demo button span{display:block;font-weight:500;opacity:.8;font-size:13px;margin-top:3px}
+.demo small{color:var(--lime)}
+.demo .pilot-note{font-size:13px;margin:20px 0 0}

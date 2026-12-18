@@ -38,6 +38,28 @@ async function api(url,data,stamp=''){
  document.body.classList.remove('lost')
  return value
 }
+function chooseRole(){
+ code=''
+ $('#role').textContent='Демо'
+ main.innerHTML=`<section class="auth demo">
+  <small>ТЕМП / Демо</small><h1>Выбери роль</h1>
+  <p>Открой кабинет тренера на компьютере, а клиента — на телефоне.</p>
+  <button class="primary" data-role="coach">Войти как тренер<span>Костя · программа и отчёты</span></button>
+  <button data-role="client">Войти как клиент<span>Саша · тренировка и питание</span></button>
+  <p class="pilot-note">Общие данные для всех в домашней сети. Используй только вымышленные данные и тестовые фото.</p>
+ </section>`
+ const panel=$('.demo')
+ panel.onclick=async event=>{
+  const button=event.target.closest('button[data-role]')
+  if(!button||panel.inert)return
+  panel.inert=true
+  try{
+   await api('demo/login',{role:button.dataset.role})
+   await refresh(true)
+  }catch(err){toast(err.message)}
+  finally{panel.inert=false}
+ }
+}
 async function auth(){
  $('#account').innerHTML='';$('#role').textContent='Пилот'
  const ticket=version
@@ -46,6 +68,7 @@ async function auth(){
  try{
   methods=await identityUI.options()
   if(ticket!==version||state)return
+  if(methods.demo)return chooseRole()
   if(methods.yandexOnly)return await entryUI.signIn()
  }catch(err){
   if(ticket!==version||state)return
@@ -288,7 +311,7 @@ document.onclick=async e=>{
   if(action==='invite'||action==='signin'){
    modal.replaceChildren()
    const r=await api(action==='invite'?'invite':'address',{})
-   const description=action==='invite'?'Новый клиент · одноразовая регистрация на 30 минут.':'Для клиента с аккаунтом. Отсканируй код и войди в ТЕМП.'
+   const description=state.u.demo?'Отсканируй на телефоне в домашней сети и нажми «Войти как клиент».':action==='invite'?'Новый клиент · одноразовая регистрация на 30 минут.':'Для клиента с аккаунтом. Отсканируй код и войди в ТЕМП.'
    show('<div class="spread"><h2>'+(action==='invite'?'Приглашение':'Вход по QR')+'</h2>'+close()+'</div><p>'+description+'</p><p>Если ссылка перестала работать, отсканируй обновлённый код.</p><img class="qr" src="'+r.qr+'" alt="QR для клиента"><input readonly id="link" value="'+esc(r.url)+'">'+btn('copy','Копировать ссылку','primary'))
   }
   if(action==='copy'){

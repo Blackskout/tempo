@@ -20,7 +20,9 @@ if (!Number.isInteger(port) || port < 1 || port > 65535) throw Error('Некор
 if (!Number.isFinite(expiresAt) || (expiresAt && !path.basename(fs.realpathSync(root)).startsWith('tempo-trial-')))
   throw Error('Внешняя проверка требует отдельной временной папки')
 fs.mkdirSync(root,{recursive:true})
-const services=expiresAt?{}:require('./services.cjs').load(root)
+const demoMode=process.argv[6]==='demo'
+if(demoMode&&expiresAt)throw Error('Демо доступно только локально')
+const services=expiresAt||demoMode?{}:require('./services.cjs').load(root)
 // A fixed HTTPS origin may only be forwarded by a local reverse proxy.
 const yandexOnly=process.argv[6]==='yandex'
 const proxy=yandexOnly||process.argv[6]==='proxy'
@@ -29,10 +31,12 @@ if(yandexOnly){
  services.yandexOnly=true
 }
 if(proxy&&(!services.base||lan||expiresAt))throw Error('Укажи доверенный HTTPS-адрес, отключи LAN и туннель')
-const file=path.join(root,'pilot.db')
+const file=path.join(root,demoMode?'roles.sqlite':'pilot.db')
+if(demoMode && fs.existsSync(file) && !fs.lstatSync(file).isFile())throw Error('Некорректный файл демо')
 const db=new DatabaseSync(file),app=express()
 const run=(q,...v)=>db.prepare(q).run(...v),one=(q,...v)=>db.prepare(q).get(...v)
 db.exec('PRAGMA busy_timeout=5000')
+if(demoMode)require('./demo.cjs').prepare(db)
 // Snapshot a legacy database before the first schema change, even on a manual launch.
 if (!one('PRAGMA user_version').user_version && one("SELECT 1 FROM sqlite_schema WHERE name='users'")) {
   const snapshot=path.join(root,'before-v1-'+token()+'.db')
@@ -44,7 +48,7 @@ if (!one('PRAGMA user_version').user_version && one("SELECT 1 FROM sqlite_schema
 }
 const store=require('./store.cjs').init(db)
 if(yandexOnly)require('./entry.cjs').checkReady(db)
-if(!one('SELECT id FROM users WHERE coach IS NULL')){
+if(!demoMode&&!one('SELECT id FROM users WHERE coach IS NULL')){
  const key=token()
  run('DELETE FROM invites WHERE coach IS NULL')
  run('INSERT INTO invites VALUES(?,NULL,?)',hash(key),Date.now()+7200000)
@@ -87,7 +91,8 @@ app.use(express.static(path.join(__dirname,'public')))
 app.use('/ocr',express.static(path.join(__dirname,'node_modules/tesseract.js/dist')))
 app.use('/core',express.static(path.join(__dirname,'node_modules/tesseract.js-core')))
 app.use('/lang',express.static(path.join(__dirname,'node_modules/@tesseract.js-data/rus/4.0.0_best_int')))
-require('./accounts.cjs').accounts(app,{db,origin,local,customerURL,services,cookie:expiresAt||port===18432?'tempo_'+port:'tempo'})
+if(demoMode)require('./demo.cjs').demo(app,{db,store,customerURL})
+else require('./accounts.cjs').accounts(app,{db,origin,local,customerURL,services,cookie:expiresAt||port===18432?'tempo_'+port:'tempo'})
 require('./routes.cjs').routes(app,{db,store})
 app.use((err,req,res,next)=>res.status(err.codeStatus||err.status||500).json({error:err.codeStatus?err.message:'Не удалось выполнить запрос'}))
 app.listen(port,'127.0.0.1')
