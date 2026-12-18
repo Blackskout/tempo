@@ -1,13 +1,13 @@
 const $=s=>document.querySelector(s)
-const labels=['Готово','Проверить','Предстоит']
+const labels=['Готово','Проверить','Предстоит','Сброс','Ограничение']
 const group=i=>items.filter(r=>r[0]===i)
 const ready=i=>group(i).filter(r=>r[1]===0).length
 const done=ready(0),n=group(0).length
-const first=items.find(r=>r[1]!==0)||items[0]
-let stage=0,filter=-1,selected=first
+const first=group(3)[0] || items[0]
+let stage=first[0],filter=-1,selected=first
 $('time').textContent=snapshot.date
 $('#meta').textContent=snapshot.tests+' тестов пройдено · версия '+snapshot.commit
-$('#lead').textContent='Готово '+done+' из '+n+' пунктов. '+(done===n?'Демонстрацию можно проводить.':'Осталось проверить на Vivo, как клиент отправляет отчёт и получает ответ.')
+$('#lead').textContent='Одну тренировку показать можно. На неделю вперёд план не выдать, а при правках можно потерять отметки клиента и ответ тренера.'
 const oval=(r,attrs)=>`<rect x="${-102-r}" y="${-r}" width="${204+2*r}" height="${2*r}" rx="${r}" fill="none" ${attrs}/>`
 const lines=Array.from({length:7},(_,i)=>oval(80+i*11,'stroke="#555c55" stroke-width="1"')).join('')
 $('#track').innerHTML=`<defs><linearGradient id="lane" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#86bd37"/><stop offset=".6" stop-color="#c0fa57"/><stop offset="1" stop-color="#ddff91"/></linearGradient></defs>
@@ -17,18 +17,18 @@ ${oval(112,'stroke="#202522" stroke-width="67"')}${lines}
 ${oval(113,`stroke="url(#lane)" stroke-width="11" pathLength="${n}" stroke-dasharray="${done} ${n-done}" stroke-dashoffset="-${n-done}"`)}
 ${Array.from({length:13},(_,i)=>`<path d="M${-96+16*i} 82v${i%3?7:13}" stroke="#adb4aa" stroke-width="2"/>`).join('')}
 <path d="M-102 -147v68M-97 -147v68" stroke="#eee" stroke-width="2"/>
-<circle cx="44" cy="-113" r="13" fill="#141613" stroke="#c0fa57" stroke-width="4"/><circle cx="44" cy="-113" r="5" fill="#fff"/>
 </g>
-<g font-family="Manrope,sans-serif" text-anchor="middle" fill="#f7f9f4"><text x="260" y="126" font-weight="800" font-size="54">${Math.round(done/n*100)}%</text><text x="260" y="150" font-size="14" fill="#b9c0b9">готовность к показу</text></g>`
-const icons=['M4 10l4 4 8-9','M10 5v5l3 2','M6 10h8']
+<g font-family="Manrope,sans-serif" text-anchor="middle" fill="#f7f9f4"><text x="260" y="126" font-weight="800" font-size="44">${done} из ${n}</text><text x="260" y="150" font-size="14" fill="#b9c0b9">пунктов демо готово</text></g>`
+const icons=['M4 10l4 4 8-9','M10 5v5l3 2','M6 10h8','M10 5v6m0 4v.1','M10 9v6m0-10v.1']
+const order=[3,0,1,2]
 const nav=$('nav')
 function draw(){
  $(".work").append($("#detail"))
- nav.innerHTML=stages.map((s,i)=>`<button aria-pressed="${stage===i}"><span class="summary"><span>${s}</span><b>${ready(i)} / ${group(i).length}</b></span><span class="meter">${group(i).map(r=>`<span class="s${r[1]}"></span>`).join('')}</span></button>`).join('')
- ;[...nav.children].forEach((el,i)=>el.onclick=()=>{stage=i;filter=-1;selected=group(i).find(r=>r[1])||group(i)[0];draw();nav.children[i].focus({preventScroll:true})})
+ nav.innerHTML=order.map(i=>`<button aria-pressed="${stage===i}"><span class="summary"><span>${stages[i]}</span><b>${i===3?'':ready(i)+' / '}${group(i).length}</b></span><span class="meter">${group(i).map(r=>`<span class="s${r[1]}"></span>`).join('')}</span></button>`).join('')
+ ;[...nav.children].forEach((el,pos)=>el.onclick=()=>{const i=order[pos];stage=i;filter=-1;selected=group(i).find(r=>r[1])||group(i)[0];draw();nav.children[pos].focus({preventScroll:true})})
  $('#heading').textContent=stages[stage]
  const set=group(stage)
- $('#counter').textContent='Осталось '+(set.length-ready(stage))
+ $('#counter').textContent=stage===3?'Найдено '+set.length:'Осталось '+(set.length-ready(stage))
  const filters=$('.filters')
  filters.replaceChildren()
  ;['Все',...labels].forEach((l,i)=>{
@@ -42,7 +42,7 @@ function draw(){
  })
  const rows=$('#rows')
  rows.replaceChildren()
- set.filter(r=>filter===-1||r[1]===filter).sort((a,b)=>(a[1]||3)-(b[1]||3)).forEach(r=>{
+ set.filter(r=>filter===-1||r[1]===filter).sort((a,b)=>(a[1]||9)-(b[1]||9)).forEach(r=>{
   const b=document.createElement('button'),status=r[1]
   b.className='row'
   b.setAttribute('aria-pressed',selected===r)

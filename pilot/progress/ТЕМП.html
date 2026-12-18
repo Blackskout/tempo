@@ -27,7 +27,7 @@ button:focus-visible{outline:2px solid var(--lime);outline-offset:3px}
 #next{margin-top:24px;padding:12px 19px;border-radius:12px;gap:22px;color:#131512;font-weight:800;background:var(--lime)}
 #next:hover{background:#d6ff93}
 #next span{font:22px Arial}
-nav{display:grid;grid-template-columns:repeat(3,1fr);border-block:1px solid var(--line)}
+nav{display:grid;grid-template-columns:repeat(4,1fr);border-block:1px solid var(--line)}
 nav button{display:block;padding:20px 24px;min-width:0}
 nav button+button{border-left:1px solid var(--line)}
 nav button:hover,.row:hover{background:#1c1e21}
@@ -68,7 +68,13 @@ footer{padding:18px 0 38px;border-top:1px solid var(--line);font-size:13px;displ
  .filters button{padding:8px}.hero{grid-template-columns:55% 45%}
  aside{padding:18px}
 }
+ .s3{color:#ffa197}.meter .s3{background:#ff9284}.mark.s3{background:#422628}
+.s4{color:var(--amber)}.meter .s4{background:var(--amber)}
+.filters{flex-wrap:wrap}
 @media(max-width:770px){
+ nav{grid-template-columns:repeat(2,1fr)}
+ nav button:nth-child(3){border-left:0}
+ nav button:nth-child(n+3){border-top:1px solid var(--line)}
  .work{display:block;padding:24px 0}
  aside{position:static;margin:18px 0 0}
  .hero{grid-template-columns:1fr;padding:26px 0 18px}
@@ -77,8 +83,8 @@ footer{padding:18px 0 38px;border-top:1px solid var(--line);font-size:13px;displ
  h1{margin:6px 0 8px}#next{margin-top:14px;font-size:14px;padding:10px 16px}
  header div{height:60px}header span{display:none}
  nav button{padding:12px 8px;height:100%}
- .summary{flex-direction:column;align-items:start;font-size:clamp(11px,3vw,15px);line-height:1.35}
- .summary span{min-height:2.7em}.meter{gap:2px;margin-top:8px}
+ .summary{font-size:clamp(12px,3.4vw,15px);line-height:1.35}
+ .summary b{font-size:12px}.meter{gap:2px;margin-top:8px}
  .row{gap:10px;padding:14px 4px}.row b{font-size:14px}.status{font-size:11px}
  .desc{font-size:12px}.arrow{display:none}.mark{width:22px;height:22px}
  h2{font-size:21px}#counter{font-size:12px}
@@ -89,7 +95,7 @@ footer{padding:18px 0 38px;border-top:1px solid var(--line);font-size:13px;displ
 <body><header><div class="wrap"><strong><i></i>ТЕМП</strong><span>Готовность проекта</span><time></time></div></header>
 <main class="wrap">
 <section class="hero">
-<div class="intro"><small>Ближайшая цель</small><h1>Показ тренеру</h1><p id="lead"></p><button id="next">Следующий шаг <span>↘</span></button></div>
+<div class="intro"><small>Ближайшая цель</small><h1>Показ тренеру</h1><p id="lead"></p><button id="next">Где теряются данные <span>↘</span></button></div>
 <svg id="track" viewBox="0 0 520 254" aria-hidden="true"></svg>
 </section>
 <nav aria-label="Этапы проекта"></nav>
@@ -98,18 +104,29 @@ footer{padding:18px 0 38px;border-top:1px solid var(--line);font-size:13px;displ
 <div class="filters" role="group" aria-label="Статус"></div>
 <div id="rows"></div></div>
 <aside id="detail" tabindex="-1"></aside></section>
-<footer><p>Доли считаются по пунктам каждого этапа. Сложность и сроки у них разные.</p><p id="meta"></p>
+<footer><p>Счётчики показывают выполненные пункты каждого списка. Пробелы учитываются отдельно. Решения по ним пока предложены для обсуждения.</p><p id="meta"></p>
 <p>За рамками первой версии · Таймер отдыха, шаги, вход через Telegram и биометрия.</p></footer>
-</main><script>// Последний проверенный срез. Статус 0 — готово, 1 — нужна проверка, 2 — предстоит.
+</main><script>// Последний проверенный срез. Статус 0 — готово, 1 — нужна проверка, 2 — предстоит, 3 — потеря данных, 4 — ограничение.
 const snapshot={date:'18 декабря 2026',commit:'c9aaf7a',tests:36}
-const stages=['Демонстрация','Пилот с тренером','Запуск']
+const stages=['Демонстрация','Пилот','Запуск','Пробелы']
 const items=[
+[3,3,'Правка тренировки','Слетают отметки выполненных упражнений','Клиент выполнил первое упражнение. Тренер заменил второе и подтвердил предупреждение. Первое снова стало невыполненным. Даже смена названия сбрасывает отметки. Предлагаю сохранять выполнение у неизменённых упражнений, в том числе при перестановке.','На тестовой базе воспроизвели замену второго упражнения. Сброс при переименовании виден в routes.cjs · edit.'],
+[3,3,'Исправление отчёта','Исчезает ответ тренера','Клиент после ответа поправил комментарий и подтвердил повторную отправку. Ответ стал пустым. Предлагаю оставить предыдущую версию с ответом и показать тренеру, что именно изменилось.','Повторная отправка на тестовой базе · routes.cjs. Интерфейс предупреждает об обоих сбросах в public/ui.js.'],
+[3,4,'План на несколько занятий','Назначить тренировку на завтра нельзя','Костя присылал программу целиком. В ТЕМП тренер должен возвращаться в день каждого занятия. Демо само подставляет пример и скрывает это ограничение. Для начала стоит попробовать последовательность из трёх тренировок со свободным выбором дня.','Запрос на завтра отклонён с кодом 400 · common.cjs, routes.cjs. Пример создаёт demo.cjs.'],
+[3,4,'Вчерашние отчёты','Поздние исправления легко пропустить','Если клиент вечером исправит отчёт за вчера, тренер на экране сегодняшнего дня его не увидит. Предлагаю собрать непроверенные отчёты за все дни в один список с датами.','По коду · routes.cjs возвращает данные выбранного дня, public/views.js фильтрует этот набор.'],
+[3,4,'Ложные пропуски','Клиент виден даже до подключения','Новый клиент появился в списке за 2020 год. Пустая запись выглядит как пропуск. Для корректного подсчёта нужны дата начала ведения и дни, когда тренер действительно ждёт отчёт.','На отдельной базе запросили 2 января 2020 года. Вернулся только что добавленный клиент.'],
+[3,4,'День отдыха','Непонятно, нужно ли сегодня в зал','Без упражнений клиент ждёт программу. Предлагаю различать запланированный отдых и ещё не выданный план. Отдельно выяснить, когда в выходной нужен отчёт о питании.','По интерфейсу · public/views.js. Правила тренера пока неизвестны.'],
+[3,4,'Скриншот без цифр','Нужно заполнить все четыре поля КБЖУ','В Telegram хватало скриншота. Здесь при неполном распознавании придётся вводить остаток вручную. Стоит проверить с тренером вариант «Только фото», где неизвестные значения остаются пустыми.','Сервер отклонил неполный набор КБЖУ с кодом 400 · routes.cjs.'],
+[0,1,'Показ за пределами дома','Проверить место и способ показа','Демо запускается в домашней сети 192.168.0.x. В зале QR-код может не открыться. Для первой встречи можно заранее записать видео двух кабинетов с вымышленными данными и проверить его без интернета.','demo.command · app.cjs. В демо любой участник сети может выбрать любую роль.'],
+[1,1,'Смена телефона','Войти заново и сверить сохранённое','С другого устройства проверить доступ к своей программе, отправленным снимкам и ответам. Незавершённый локальный черновик остаётся в старом браузере. Отдельно пройти потерю доступа к Яндексу у клиента.','public/drafts.js · IDENTITY.md. Нужна проверка на двух устройствах с реальным входом.'],
+[1,1,'Завершение ведения','Проверить отключение и возврат клиента','Проверить судьбу старых отчётов после отключения клиента, доступ по старой ссылке на фото, повторное подключение и удаление по запросу. До реального пилота определить, что увидит каждая сторона.','Отзыв сеансов проверен отдельно. Полный сценарий с тренером ещё не проходили.'],
+[1,1,'Неделя с пропусками','Пройти три занятия на тестовых данных','Выдать программу, перенести занятие, изменить одно упражнение, пропустить день и дослать вчерашний отчёт. Тренер должен найти всё, что требует ответа, без перебора дат. Проверить до приглашения реальных клиентов.','Сценарий предложен по итогам разбора пробелов. Сейчас часть шагов недоступна.'],
 [0,0,'Вход одной кнопкой','Два кабинета без паролей','В демо тренер и клиент видят одну тренировку. Работу обеих ролей и смену роли проверили в разных окнах Chrome.','demo-browser.cjs'],
 [0,0,'Кабинет тренера','Клиенты, фильтры, отчёты за день','Видно, кто прислал отчёт и у кого остались упражнения. Проверили обновление одного отчёта в наборе из 50 клиентов у одного тренера.','public/views.js · load.test.cjs'],
-[0,0,'Программа тренировки','Упражнения и отметки выполнения','Тренер задаёт план. Клиент отмечает упражнения. Если он уже начал занятие, изменение состава программы требует подтверждения.','routes.cjs · resilience.cjs'],
+[0,0,'Тренировка на сегодня','Упражнения и отметки выполнения','Тренер задаёт план. Клиент отмечает упражнения. Проверен сценарий без последующей замены плана.','routes.cjs · resilience.cjs'],
 [0,0,'Цели по питанию','Калории, белки, жиры и углеводы','Цели переносятся на следующий день. В отправленном отчёте сохраняются значения, актуальные при отправке.','store.test.cjs · journey.cjs'],
-[0,0,'Отчёт с фото','До четырёх снимков и комментарий','Сервер принимает до четырёх фото. В предыдущей версии владелец подтвердил получение двух снимков. Есть ручной ввод показателей.','routes.cjs · test.cjs'],
-[0,0,'Ответ тренера','Обратная связь по дням','Тренер отвечает на отчёт, клиент видит ответ. Проверены предыдущий день и переход через полночь.','journey.cjs'],
+[0,0,'Отчёт с фото','До четырёх снимков и комментарий','Сервер принимает до четырёх фото. В предыдущей версии владелец подтвердил получение двух снимков. Для отправки нужны все четыре показателя КБЖУ.','routes.cjs · test.cjs'],
+[0,0,'Ответ тренера','Ответ на текущую версию отчёта','Тренер отвечает на отчёт, клиент видит ответ. Проверены предыдущий день и переход через полночь.','journey.cjs'],
 [0,0,'Синхронизация','Одна программа на двух экранах','В мобильном окне Chrome отметили упражнение. Оно появилось у тренера на компьютере и сохранилось после перезапуска.','demo-browser.cjs'],
 [0,0,'Сохранение черновиков','Обрыв сети и конфликт изменений','Проверили восстановление локального черновика после перезагрузки и конфликт версий. Полный автономный режим сюда не входит.','resilience.cjs'],
 [0,1,'Проверка на Vivo','Пройти весь сценарий на телефоне','На Mac открыть тренера, на Vivo отсканировать QR и выбрать клиента. Отметить упражнение, отправить два тестовых снимка и получить ответ. Обновить обе страницы и проверить результат.','Проверено в мобильном окне Chrome. На самом Vivo новую версию ещё не проверяли.'],
@@ -126,15 +143,15 @@ const items=[
 [2,2,'Решение о запуске','Разобрать обратную связь','По итогам пилота исправить критичные проблемы, определить состав первой версии и согласовать с тренером условия дальнейшего использования.','Объём запуска зависит от результатов пилота.']
 ]
 </script><script>const $=s=>document.querySelector(s)
-const labels=['Готово','Проверить','Предстоит']
+const labels=['Готово','Проверить','Предстоит','Сброс','Ограничение']
 const group=i=>items.filter(r=>r[0]===i)
 const ready=i=>group(i).filter(r=>r[1]===0).length
 const done=ready(0),n=group(0).length
-const first=items.find(r=>r[1]!==0)||items[0]
-let stage=0,filter=-1,selected=first
+const first=group(3)[0] || items[0]
+let stage=first[0],filter=-1,selected=first
 $('time').textContent=snapshot.date
 $('#meta').textContent=snapshot.tests+' тестов пройдено · версия '+snapshot.commit
-$('#lead').textContent='Готово '+done+' из '+n+' пунктов. '+(done===n?'Демонстрацию можно проводить.':'Осталось проверить на Vivo, как клиент отправляет отчёт и получает ответ.')
+$('#lead').textContent='Одну тренировку показать можно. На неделю вперёд план не выдать, а при правках можно потерять отметки клиента и ответ тренера.'
 const oval=(r,attrs)=>`<rect x="${-102-r}" y="${-r}" width="${204+2*r}" height="${2*r}" rx="${r}" fill="none" ${attrs}/>`
 const lines=Array.from({length:7},(_,i)=>oval(80+i*11,'stroke="#555c55" stroke-width="1"')).join('')
 $('#track').innerHTML=`<defs><linearGradient id="lane" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#86bd37"/><stop offset=".6" stop-color="#c0fa57"/><stop offset="1" stop-color="#ddff91"/></linearGradient></defs>
@@ -144,18 +161,18 @@ ${oval(112,'stroke="#202522" stroke-width="67"')}${lines}
 ${oval(113,`stroke="url(#lane)" stroke-width="11" pathLength="${n}" stroke-dasharray="${done} ${n-done}" stroke-dashoffset="-${n-done}"`)}
 ${Array.from({length:13},(_,i)=>`<path d="M${-96+16*i} 82v${i%3?7:13}" stroke="#adb4aa" stroke-width="2"/>`).join('')}
 <path d="M-102 -147v68M-97 -147v68" stroke="#eee" stroke-width="2"/>
-<circle cx="44" cy="-113" r="13" fill="#141613" stroke="#c0fa57" stroke-width="4"/><circle cx="44" cy="-113" r="5" fill="#fff"/>
 </g>
-<g font-family="Manrope,sans-serif" text-anchor="middle" fill="#f7f9f4"><text x="260" y="126" font-weight="800" font-size="54">${Math.round(done/n*100)}%</text><text x="260" y="150" font-size="14" fill="#b9c0b9">готовность к показу</text></g>`
-const icons=['M4 10l4 4 8-9','M10 5v5l3 2','M6 10h8']
+<g font-family="Manrope,sans-serif" text-anchor="middle" fill="#f7f9f4"><text x="260" y="126" font-weight="800" font-size="44">${done} из ${n}</text><text x="260" y="150" font-size="14" fill="#b9c0b9">пунктов демо готово</text></g>`
+const icons=['M4 10l4 4 8-9','M10 5v5l3 2','M6 10h8','M10 5v6m0 4v.1','M10 9v6m0-10v.1']
+const order=[3,0,1,2]
 const nav=$('nav')
 function draw(){
  $(".work").append($("#detail"))
- nav.innerHTML=stages.map((s,i)=>`<button aria-pressed="${stage===i}"><span class="summary"><span>${s}</span><b>${ready(i)} / ${group(i).length}</b></span><span class="meter">${group(i).map(r=>`<span class="s${r[1]}"></span>`).join('')}</span></button>`).join('')
- ;[...nav.children].forEach((el,i)=>el.onclick=()=>{stage=i;filter=-1;selected=group(i).find(r=>r[1])||group(i)[0];draw();nav.children[i].focus({preventScroll:true})})
+ nav.innerHTML=order.map(i=>`<button aria-pressed="${stage===i}"><span class="summary"><span>${stages[i]}</span><b>${i===3?'':ready(i)+' / '}${group(i).length}</b></span><span class="meter">${group(i).map(r=>`<span class="s${r[1]}"></span>`).join('')}</span></button>`).join('')
+ ;[...nav.children].forEach((el,pos)=>el.onclick=()=>{const i=order[pos];stage=i;filter=-1;selected=group(i).find(r=>r[1])||group(i)[0];draw();nav.children[pos].focus({preventScroll:true})})
  $('#heading').textContent=stages[stage]
  const set=group(stage)
- $('#counter').textContent='Осталось '+(set.length-ready(stage))
+ $('#counter').textContent=stage===3?'Найдено '+set.length:'Осталось '+(set.length-ready(stage))
  const filters=$('.filters')
  filters.replaceChildren()
  ;['Все',...labels].forEach((l,i)=>{
@@ -169,7 +186,7 @@ function draw(){
  })
  const rows=$('#rows')
  rows.replaceChildren()
- set.filter(r=>filter===-1||r[1]===filter).sort((a,b)=>(a[1]||3)-(b[1]||3)).forEach(r=>{
+ set.filter(r=>filter===-1||r[1]===filter).sort((a,b)=>(a[1]||9)-(b[1]||9)).forEach(r=>{
   const b=document.createElement('button'),status=r[1]
   b.className='row'
   b.setAttribute('aria-pressed',selected===r)
