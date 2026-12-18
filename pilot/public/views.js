@@ -1,4 +1,7 @@
 // Rendering is separate from network and draft persistence.
+const reportDate=d=>new Date(d+'T12:00Z').toLocaleDateString('ru-RU',{
+ day:'numeric',month:'long',timeZone:'Europe/Moscow'
+})
 function dayPicker(){
  const {d,today}=state
  const title=new Date(d+'T12:00:00Z').toLocaleDateString('ru-RU',{weekday:'long',day:'numeric',month:'long',timeZone:'Europe/Moscow'})
@@ -42,6 +45,7 @@ function coach(){
       ${btn('tol','Допуск ±'+state.u.tol+'%')}${btn('signin','Вход по QR')}${state.u.demo?'':btn('invite','＋ Пригласить','primary')}
     </div>
   </div>
+  ${reviewComplete&&!state.queue.length?`<div class="review-complete spread" role="status"><b>Все отчёты проверены</b>${btn('today','К сегодняшним клиентам','primary')}</div>`:''}
   <div class="desk">
     <article>
       <div class="tabs">${Object.keys(tabs).map(x=>btn('filter:'+x,x+' '+tabs[x].length,x===filter?'on':'')).join('')}</div>
@@ -89,6 +93,24 @@ function dayHistory(p){
 }
 function panel(p){
  const local=drafts.read(p.id)
+ const workout=`<h3>${esc(p.title||'Нет программы')}</h3>
+  ${p.ex.map((x,i)=>'<p class="exercise">'+(p.done.includes(i)?'✓ ':'○ ')+esc(x)+'</p>').join('')}
+  ${upcoming(p)}`
+ const report=`${!p.sent&&!p.expected?'<p>Отчёт на этот день не назначен.</p>':''}
+  <h3>Питание${p.sent?' · цель при отправке':''}</h3>
+  <div class="nutrients">${labels.map((l,i)=>`<div class="spread nutrient"><span>${l}</span><b class="${outside(p,i)?'warn':''}">${p.values?.[i]??'—'} / ${goalFor(p)[i]}</b></div>`).join('')}</div>
+  ${p.sent?`${shots(p.images,false)}${p.note?`<p class="note">${esc(p.note)}</p>`:''}
+    <form id="reply">
+      ${draftNotice(p)}
+      <label>Ответ тренера<textarea name="reply" required maxlength="800" placeholder="Напиши клиенту">${esc(local?.reply??p.reply)}</textarea></label>
+      <div class="actions">${['Всё по плану!','Обсудим на тренировке','Пришли, пожалуйста, полный дневник'].map(t=>btn('phrase:'+t,t)).join('')}</div>
+      <button class="primary">Ответить и перейти дальше →</button>
+    </form>`:'<p>Отчёта за этот день ещё нет.</p>'}`
+ if(reviewing)return `<div class="review-report">
+   <div class="spread"><div><h2 tabindex="-1">${esc(p.name)}</h2><small>${reportDate(state.d)}</small></div>${btn('back','← Список')}</div>
+   ${report}${dayHistory(p)}
+   <details class="review-workout"><summary>Тренировка</summary>${workout}${btn('schedule','Программа')}</details>
+  </div>`
  return `<div class="spread">
    ${btn('back','← Список','back')}<h2>${esc(p.name)}</h2>
    <div class="actions">
@@ -97,19 +119,7 @@ function panel(p){
     ${state.u.demo?'':`<button type="button" data-act="access" data-id="${p.id}">Доступ</button>`}
    </div>
   </div>
-  <h3>${esc(p.title||'Нет программы')}</h3>
-  ${p.ex.map((x,i)=>'<p class="exercise">'+(p.done.includes(i)?'✓ ':'○ ')+esc(x)+'</p>').join('')}
-  ${upcoming(p)}${dayHistory(p)}
-  ${!p.sent&&!p.expected?'<p>Отчёт на этот день не назначен.</p>':''}
-  <h3>Питание${p.sent?' · цель при отправке':''}</h3>
-  ${labels.map((l,i)=>`<div class="spread nutrient"><span>${l}</span><b class="${outside(p,i)?'warn':''}">${p.values?.[i]??'—'} / ${goalFor(p)[i]}</b></div>`).join('')}
-  ${p.sent?`${shots(p.images,false)}<p class="note">${esc(p.note||'Без комментария')}</p>
-    <form id="reply">
-      ${draftNotice(p)}
-      <label>Ответ тренера<textarea name="reply" required maxlength="800" placeholder="Напиши клиенту">${esc(local?.reply??p.reply)}</textarea></label>
-      <div class="actions">${['Всё по плану!','Обсудим на тренировке','Пришли, пожалуйста, полный дневник'].map(t=>btn('phrase:'+t,t)).join('')}</div>
-      <button class="primary">Ответить и перейти дальше →</button>
-    </form>`:'<p>Отчёта за этот день ещё нет.</p>'}`
+  ${workout}${dayHistory(p)}${report}`
 }
 function shots(images,edit,action='photo'){
  return '<div class="shots">'+images.map((url,i)=>`<div>
@@ -117,19 +127,30 @@ function shots(images,edit,action='photo'){
    ${edit?`<button type="button" data-act="remove:${i}" class="remove" aria-label="Убрать снимок ${i+1}">×</button>`:''}
   </div>`).join('')+'</div>'
 }
+const workoutCount=p=>p.done.length+' из '+p.ex.length+' упражнений'
+function pastAnswers(entries){
+ const [latest,...others]=entries??[]
+ if(!latest)return ''
+ const link=entry=>btn('answer-date:'+entry.day,'К отчёту за '+reportDate(entry.day))
+ return `<article class="past-answer"><small>Ответ на прошлый отчёт</small>
+  <p>${esc(latest.reply)}</p>${link(latest)}
+  ${others.length?`<details><summary>Другие ответы</summary>${others.map(link).join('')}</details>`:''}</article>`
+}
 function client(){
  const p=state.rows[0],local=drafts.read(p.id),goal=goalFor(p)
  const history=state.d!==state.today
  selected=p.id
  main.innerHTML=`<section>${dayPicker()}
    <h1>Привет, ${esc(p.name)}!</h1>
-   ${p.reply?`<article class="answer"><small>ОТВЕТ ТРЕНЕРА</small><p>${esc(p.reply)}</p></article>`:''}
+   ${p.reply?`<article class="answer" id="coach-answer" tabindex="-1"><small>ОТВЕТ ТРЕНЕРА</small><p>${esc(p.reply)}</p></article>`:''}
+   ${history?'':'<div id="past-answers" aria-live="polite">'+pastAnswers(state.pastReplies)+'</div>'}
    <div class="hero"><div class="spread"><small>ТРЕНИРОВКА</small>${btn('schedule','Программа')}</div>
-     <h2>${esc(p.title||(history?'Нет программы':'План пока не назначен'))}</h2>${p.ex.length?'<span>'+p.done.length+' из '+p.ex.length+' упражнений</span>':''}
+     <h2>${esc(p.title||(history?'Нет программы':'План пока не назначен'))}</h2>${p.ex.length?'<span class="workout-count" aria-live="polite">'+workoutCount(p)+'</span><span class="workout-sync" role="status"></span>':''}
    </div>
-   ${p.ex.map((v,i)=>`<button type="button" data-act="tick:${i}" class="exercise ${p.done.includes(i)?'done':''}" ${history?'disabled':''}>${p.done.includes(i)?'✓ ':'○ '}${esc(v)}</button>`).join('')}
+   ${p.ex.map((v,i)=>`<button type="button" data-act="tick:${i}" class="exercise ${p.done.includes(i)?'done':''}" aria-label="${esc(v)}" aria-pressed="${p.done.includes(i)}" ${history?'disabled':''}>${p.done.includes(i)?'✓ ':'○ '}${esc(v)}</button>`).join('')}
    ${upcoming(p)}${dayHistory(p)}
    <article><div class="spread"><h2>Питание</h2>${tag(p)}</div>
+     ${!p.reply&&p.history?.some(h=>h.reply)?btn('previous-answer','Прошлый ответ','text-action'):''}
      <p>Цель${p.sent?' при отправке':''} · ${goal[0]} ккал　Б ${goal[1]}　Ж ${goal[2]}　У ${goal[3]}</p>
      <form id="report">
        ${draftNotice(p)}
@@ -149,8 +170,10 @@ function files(){
 }
 function render(){
  if(!state)return
+ const focus=document.activeElement?.matches('button.exercise')?document.activeElement.dataset.act:null
  $('#role').textContent=(state.u.demo?'Демо · ':'')+(state.u.coach?'Клиент':'Тренер')
  $('#account').innerHTML='<span>'+esc(state.u.name)+'</span>'+(state.u.demo?btn('logout','Сменить роль'):btn('security','Безопасность')+btn('logout','Выйти'))
  state.u.coach?client():coach()
+ if(focus)$('[data-act="'+focus+'"]')?.focus({preventScroll:true})
  draftStatus()
 }

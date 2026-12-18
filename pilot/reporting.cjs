@@ -9,6 +9,9 @@ function setup(db){
     CREATE TABLE IF NOT EXISTS rest_days(
     uid INTEGER, day TEXT, required INTEGER NOT NULL CHECK(required IN (0,1)),
     PRIMARY KEY(uid,day),FOREIGN KEY(uid,day) REFERENCES workouts(uid,day));
+  CREATE TABLE IF NOT EXISTS reply_activity(
+    uid INTEGER, day TEXT, answered INTEGER NOT NULL,
+    PRIMARY KEY(uid,day),FOREIGN KEY(uid,day) REFERENCES nutrition(uid,day));
     CREATE INDEX IF NOT EXISTS unanswered ON nutrition(uid,day) WHERE reply=''`)
   // Old installations did not record the registration date.
   db.prepare(`INSERT OR IGNORE INTO enrolment(uid,since)
@@ -23,6 +26,9 @@ function reporting(db){
   const weeks=db.prepare('SELECT mask FROM report_weeks WHERE uid=? AND start<=? ORDER BY start DESC LIMIT 1')
   const pending=db.prepare(`SELECT u.id,u.name,n.day,n.sent FROM nutrition n JOIN users u ON n.uid=u.id
     WHERE n.reply='' AND u.coach=? AND u.disabled=0 ORDER BY n.sent,n.day,u.id`)
+  const pastReplies=db.prepare(`SELECT n.day,n.reply FROM nutrition n LEFT JOIN reply_activity a USING(uid,day)
+    WHERE n.uid=? AND n.day>=? AND n.day<? AND n.reply<>''
+    ORDER BY coalesce(a.answered,n.sent) DESC,n.day DESC LIMIT 5`)
   function since(id){return joined.get(id)?.since??day()}
   function week(id,d){return weeks.get(id,d)?.mask??127}
   function schedule(id,d,row){
@@ -30,6 +36,6 @@ function reporting(db){
     const weekday=(new Date(d+'T12:00Z').getUTCDay()+6)%7
     return {mask,expected:row.rest?row.required:Boolean(mask & (1<<weekday))}
   }
-  return {since,schedule,pending:coach=>pending.all(coach)}
+  return {since,schedule,pending:coach=>pending.all(coach),pastReplies:(id,today)=>pastReplies.all(id,since(id),today)}
 }
 module.exports={setup,enrol,reporting}

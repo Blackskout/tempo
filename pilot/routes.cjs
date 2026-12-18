@@ -32,12 +32,25 @@ function edit(row,b,coach) {
     }
     row.goal=nutrients(b.goal,1)
   } else if(coach && b.action==='reply' && row.sent) {
-    if(row.reply&&row.reply!==text(b.reply,800))archiveReply(row)
-    row.reply=text(b.reply,800)
-    if(!row.reply)fail('Добавь ответ')
+    const reply=text(b.reply,800)
+    if(!reply)fail('Добавь ответ')
+    if(row.reply!==reply){
+      if(row.reply)archiveReply(row)
+      row.reply=reply
+      row.answered=Date.now()
+    }
   } else if(!coach && b.action==='tick') {
     if(!Number.isInteger(b.i)||!row.ex[b.i])fail('Отметка недоступна')
     row.done=row.done.includes(b.i)?row.done.filter(i=>i!==b.i):[...row.done,b.i]
+  } else if(!coach && b.action==='ticks') {
+    if(!Array.isArray(b.marks)||!b.marks.length||b.marks.length>row.ex.length||b.marks.some(mark=>
+      !Number.isInteger(mark?.i)||!row.ex[mark.i]||typeof mark.done!=='boolean'))fail('Отметка недоступна')
+    const done=new Set(row.done)
+    for(const mark of b.marks){
+      if(mark.done)done.add(mark.i)
+      else done.delete(mark.i)
+    }
+    row.done=[...done]
   } else if(!coach && b.action==='report') {
     if(!Array.isArray(b.images)||b.images.length>4)fail('Проверь снимки')
     for(const src of b.images){
@@ -72,9 +85,10 @@ function routes(app,{db,store}) {
     if(d<since)fail('Эта дата раньше начала работы с тренером')
     const list=u.coach?[{id:u.id,name:u.name}]:people.all(u.id,today,d)
     const queue=u.coach?[]:reports.pending(u.id)
+    const pastReplies=u.coach&&d===today?reports.pastReplies(u.id,today):[]
     if(d===today)for(const p of list)p.upcoming=upcoming.get(p.id,today)
     const map=new Map(list.map(p=>[p.id,JSON.stringify([p.name,store.stamp(p.id,d),p.upcoming])]))
-    const stamp=hash(JSON.stringify([u.scope,u.tol,today,d,queue,[...map]]))
+    const stamp=hash(JSON.stringify([u.scope,u.tol,today,d,queue,pastReplies,[...map]]))
     const prior=req.headers['x-version']
     if(prior===stamp)return res.status(204).end()
     const base=versions.get(prior)
@@ -86,7 +100,7 @@ function routes(app,{db,store}) {
       })
     versions.set(stamp,{scope:u.scope,d,map})
     if(versions.size>128)versions.delete(versions.keys().next().value)
-    res.json({u,rows,d,today,since,queue,stamp,delta,ids:delta?[...map.keys()]:undefined})
+    res.json({u,rows,d,today,since,queue,pastReplies,stamp,delta,ids:delta?[...map.keys()]:undefined})
   })
   app.get('/image/:id/:date/:key',(req,res)=>{
     const id=Number(req.params.id)
@@ -108,7 +122,8 @@ function routes(app,{db,store}) {
     const row=store.load(b.id,d)
     if(row.rev!==b.rev)fail('Данные изменились. Проверь обновления перед повтором.',409)
     edit(row,b,!u.coach)
-    res.json({rev:store.save(b.id,d,row)})
+    const rev=store.save(b.id,d,row)
+    res.json(b.action==='ticks'?{rev,done:row.done}:{rev})
   })
 }
 module.exports={routes}

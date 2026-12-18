@@ -161,6 +161,10 @@ function init(db) {
       sql('INSERT INTO day_history VALUES(?,?,?,?)').run(id,day,rev,JSON.stringify(row.archive))
     }
     if (row.sent) saveReport(id, day, row)
+    if (row.answered !== undefined) {
+      sql(`INSERT INTO reply_activity(uid,day,answered) VALUES(?,?,?)
+        ON CONFLICT(uid,day) DO UPDATE SET answered=excluded.answered`).run(id,day,row.answered)
+    }
     return rev
   }
 

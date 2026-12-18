@@ -41,12 +41,31 @@ test('Previous days, enrollment, queue visibility and corrections',async t=>{
  assert.equal(changed.queue[0].day,yesterday)
  assert.deepEqual(changed.rows,[])
  for(const actor of [2,3,4])assert.deepEqual((await call(actor)).queue,[])
+ const clientBefore=await call(2)
  await save(1,{action:'reply',reply:'ok',day:yesterday})
  assert.deepEqual((await call(1)).queue,[])
+ const clientAfter=await call(2,'state',null,200,{'X-Version':clientBefore.stamp,'X-Tempo-Delta':'1'})
+ assert.deepEqual(clientAfter.pastReplies,[{day:yesterday,reply:'ok'}])
+ assert.deepEqual(clientAfter.rows,[])
+ for(const actor of [1,3,4])assert.deepEqual((await call(actor)).pastReplies,[])
  await save(2,{...photo,note:'Исправлено',day:yesterday})
  assert.equal((await call(1)).queue.length,1)
+ assert.deepEqual((await call(2)).pastReplies,[])
  db.exec('UPDATE users SET disabled=1 WHERE id=2')
  assert.deepEqual((await call(1)).queue,[])
+})
+
+test('Exercise batches apply final states atomically and reject stale revisions',async t=>{
+ const {call,save}=await fixture(t)
+ await save(1,{action:'plan',title:'Тренировка',ex:['Жим','Тяга'],goal:[2000,110,60,220]})
+ const marks=[{i:0,done:true},{i:1,done:true}]
+ await save(2,{action:'ticks',marks:[...marks,{i:2,done:true}]},400)
+ assert.deepEqual((await call(2)).rows[0].done,[])
+ const {rev,done}=await save(2,{action:'ticks',marks})
+ assert.deepEqual(done,[0,1])
+ await save(2,{action:'ticks',rev:rev-1,marks:[{i:0,done:false}]},409)
+ assert.deepEqual((await call(2)).rows[0].done,[0,1])
+ assert.deepEqual((await save(2,{action:'ticks',marks:[{i:0,done:true},{i:1,done:false}]})).done,[0])
 })
 
 test('Empty and partial KБЖУ require a photo, missing values remain null',async t=>{

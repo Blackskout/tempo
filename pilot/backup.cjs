@@ -54,6 +54,7 @@ function checkColumns(db, version) {
   if (table.get('identities')) expected.identities = 'uid provider subject'
   if (table.get('session_policy')) expected.session_policy = 'key yandex_only hard_expiry'
   if (table.get('coach_backup')) expected.coach_backup = 'uid digest'
+  if (table.get('reply_activity')) expected.reply_activity = 'uid day answered'
   const columns = db.prepare('SELECT name FROM pragma_table_info(?) ORDER BY cid')
   for (const [name, required] of Object.entries(expected)) {
     if (!table.get(name)) throw Error('Нет таблицы ТЕМП ' + name)

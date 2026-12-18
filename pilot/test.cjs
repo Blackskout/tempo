@@ -26,16 +26,44 @@ assert.equal(await other.evaluate(async code=>(await fetch('/auth',{method:'POST
 await reg(other,await invite(),'anna','Анна')
 await c.click('[data-act=plan]');await c.click('[data-act="sample:0"]');await c.click('#plan .primary')
 assert.deepEqual(await a.evaluate(()=>extract('Жиры Углев Белк Ккал\n54,1 212 126,5 1840')),[1840,126.5,54.1,212])
-await a.click('[data-act="tick:0"]')
-await a.waitForSelector('.done')
-const png=await a.evaluate(()=>{
-const cv=document.createElement('canvas');cv.width=950;cv.height=600;const g=cv.getContext('2d');g.fillStyle='white';g.fillRect(0,0,950,600);g.fillStyle='black';g.font='44px Arial';['Калории 2380','Белки 115','Жиры 79','Углеводы 245'].forEach((l,i)=>g.fillText(l,80,100+105*i));return cv.toDataURL().split(',')[1]})
-const shot={name:'food.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')}
-await a.setInputFiles('#attach',[shot,shot]);await a.click('.ocr')
+let release
+const slowFirstTick=new Promise(resolve=>{release=resolve})
+await a.route('**/save',async route=>{
+ if(route.request().postDataJSON().action==='ticks')await slowFirstTick
+ await route.continue()
+})
+try{
+ await a.click('[data-act="tick:0"]')
+ const next=a.locator('[data-act="tick:1"]')
+ await next.press('Space')
+ assert.equal(await next.getAttribute('aria-pressed'),'true')
+ assert.equal(await next.evaluate(button=>button===document.activeElement),true)
+ await next.press('Space')
+ await a.click('[data-act="tick:2"]')
+ assert.match(await a.locator('.workout-count').innerText(),/2 из 3/)
+ assert.equal(await a.locator('main').evaluate(el=>el.inert),false)
+}finally{release()}
+await a.waitForFunction(()=>!saving)
+assert.deepEqual(await a.evaluate(async()=> (await (await fetch('/state')).json()).rows[0].done),[0,2])
+await a.unroute('**/save')
+async function shot(lines){
+ const png=await a.evaluate(lines=>{
+  const cv=document.createElement('canvas');cv.width=950;cv.height=600;const g=cv.getContext('2d');g.fillStyle='white';g.fillRect(0,0,950,600);g.fillStyle='black';g.font='44px Arial';lines.forEach((l,i)=>g.fillText(l,80,100+105*i));return cv.toDataURL().split(',')[1]
+ },lines)
+ return {name:'food.png',mimeType:'image/png',buffer:Buffer.from(png,'base64')}
+}
+await a.setInputFiles('#attach',[
+ await shot(['Калории 2380','Белки 115','Жиры 79','Углеводы 245']),
+ await shot(['Калории 2090','Белки 110'])
+])
+await a.click('.ocr')
 await a.waitForSelector('dialog[open]',{timeout:30000}).catch(()=>console.log('ocr error',a.url().split('#')[0]))
 console.log(await a.locator('dialog').innerText())
 await a.locator('[data-act^="apply"]').first().click()
 assert.deepEqual(await a.locator('.fields input').evaluateAll(ns=>ns.map(n=>n.value)),['2380','115','79','245'])
+await a.click('.ocr')
+await a.locator('[data-act^="apply"]').nth(1).click({timeout:30000})
+assert.deepEqual(await a.locator('.fields input').evaluateAll(ns=>ns.map(n=>n.value)),['2090','110','',''])
 await a.fill('textarea','Тестовый отчёт');await a.click('#report .primary')
 await a.waitForSelector('#toast:has-text("получен")')
 await c.waitForSelector('aside .shots img')
@@ -46,8 +74,19 @@ await c.click('[data-act="filter:Отклонения"]')
 await c.waitForSelector('.line small:has-text("Белок")')
 await c.click('[data-act="filter:Все"]')
 for(const [p,n] of [[a,'a'],[c,'c']])await p.screenshot({path:'/tmp/pilot-'+n+'.png',fullPage:true})
+await c.setViewportSize({width:390,height:664})
+await c.click('[data-act=queue]')
+await c.click('.review-row')
+await c.waitForSelector('.review-report h2:focus')
+assert.equal(await c.locator('.review-workout').getAttribute('open'),null)
+assert.equal(await c.locator('.review-report .shots img').count(),2)
+assert.ok(await c.locator('#reply textarea').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight))
+await c.screenshot({path:'/tmp/tempo-review-mobile.png'})
 await c.locator('[data-act^="phrase"]').first().click()
 await c.click('#reply .primary')
+await c.waitForSelector('.review-complete:has-text("Все отчёты проверены")')
+await c.click('.review-complete button')
+await c.waitForSelector('.review-complete',{state:'detached'})
 await a.waitForSelector('.answer')
 await a.reload();await a.waitForSelector('.answer')
 await c.setViewportSize({width:375,height:812});await c.locator('button.line').first().click();await c.waitForSelector('#reply')

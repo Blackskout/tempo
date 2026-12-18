@@ -1,6 +1,8 @@
 const $=q=>document.querySelector(q),esc=v=>String(v??'').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
 const main=$('main'),modal=$('dialog'),labels=['Ккал','Белки, г','Жиры, г','Углеводы, г']
 let code=location.hash.slice(1),state,selected,filter='Все',draft=null,saving=false,fetching=false,dirty=false,reading=false
+let reviewing=false,reviewComplete=false
+let workoutSync=null
 if(code)history.replaceState(null,'','/')
 const btn=(action,title,cl='')=>'<button type="button" class="'+cl+'" data-act="'+action+'">'+title+'</button>'
 const close=()=>btn('close','Закрыть')
@@ -13,6 +15,8 @@ function clearSession(){
  version++
  state=null;drafts=null;draft=null;dirty=false
  selected=undefined;filter='Все';viewDay=''
+ reviewing=false;reviewComplete=false
+ workoutSync=null
  document.body.classList.remove('detail','lost')
  modal.close()
  auth()
@@ -93,16 +97,25 @@ function combineRows(previous,next){
  return next
 }
 async function refresh(force=false,day=viewDay){
- if(!force&&(dirty||reading||saving||modal.open||fetching||document.hidden))return
+ const answersOnly=!force&&dirty&&state?.u.coach&&state.d===state.today
+ if(!force&&((dirty&&!answersOnly)||reading||saving||modal.open||fetching||document.hidden))return
  const ticket=++version,base=state
  const route=day?'state?day='+day:'state'
- const current=()=>ticket===version&&(force||!(dirty||reading||saving||modal.open))
+ const current=()=>ticket===version&&(force||(!(reading||saving||modal.open)&&(answersOnly?state===base:!dirty)))
  fetching=true
  try{
   let next=await api(route,null,force?'':base?.stamp)
   if(!current())return
   document.body.classList.remove('lost')
   if(!next)return
+  if(answersOnly){
+   const section=$('#past-answers')
+   if(section&&next.u.scope===base.u.scope&&next.d===base.d&&JSON.stringify(next.pastReplies)!==JSON.stringify(base.pastReplies)){
+    base.pastReplies=next.pastReplies
+    section.innerHTML=pastAnswers(next.pastReplies)
+   }
+   return
+  }
   try{next=combineRows(base,next)}catch{next=await api(route)}
   if(!current()||!next)return
   const reuse=drafts&&drafts.scope===next.u.scope&&drafts.day===next.d
@@ -153,9 +166,16 @@ function review(item){
  if(!state.rows.some(x=>x.id===item.id&&x.sent&&!x.reply))return toast('Отчёт уже проверен или недоступен')
  selected=item.id
  filter='Все'
+ reviewing=true;reviewComplete=false
  document.body.classList.add('detail')
  render()
  $('aside').scrollTop=0
+ const heading=$('.review-report h2')
+ requestAnimationFrame(()=>{
+  if(!heading.isConnected)return
+  if(matchMedia('(max-width: 1020px)').matches)heading.closest('aside').scrollIntoView({block:'start'})
+  heading.focus({preventScroll:true})
+ })
 }
 async function changeDay(day){
  if(!state)return
@@ -172,7 +192,14 @@ async function changeDay(day){
  try{
   await drafts.settle()
   if(drafts?.unsafe&&!confirm('Черновик не сохранён. Всё равно перейти к другой дате?'))return
-  return await refresh(true,day)
+  if(await refresh(true,day)){
+   if(reviewing||reviewComplete){
+    reviewing=false;reviewComplete=false
+    document.body.classList.remove('detail')
+    render()
+   }
+   return true
+  }
  }finally{
   if(state&&$('#day'))$('#day').value=state.d
   main.inert=false;saving=false
@@ -215,7 +242,60 @@ async function conflict(action,day,id){
   toastInDialog('Программа изменилась. Сейчас на сервере — '+(p.title||'без названия')+', '+p.ex.join(', ')+'. Цели — '+p.goal.join(' / ')+'. Сверь изменения перед сохранением.')
  }else{
   modal.close()
-  toast(action==='tick'?'Тренировка обновлена. Проверь отметки.':'Данные изменились. Проверь обновления перед повторной отправкой.')
+  toast('Данные изменились. Проверь обновления перед повторной отправкой.')
+ }
+}
+function paintWorkout(p){
+ $('.workout-count').textContent=workoutCount(p)
+ for(const button of main.querySelectorAll('button.exercise')){
+  const i=Number(button.dataset.act.split(':')[1])
+  const done=p.done.includes(i)
+  button.classList.toggle('done',done)
+  button.setAttribute('aria-pressed',done)
+  button.textContent=(done?'✓ ':'○ ')+p.ex[i]
+ }
+}
+function markExercise(i){
+ if(!state.u.coach||state.d!==state.today||reading||(saving&&!workoutSync))return
+ const p=byId()
+ const confirmed=p.done
+ const done=!p.done.includes(i)
+ p.done=done?[...p.done,i]:p.done.filter(index=>index!==i)
+ paintWorkout(p)
+ if(workoutSync){
+  workoutSync.pending.set(i,done)
+  return
+ }
+ return syncWorkout(p,state.d,new Map([[i,done]]),confirmed)
+}
+async function syncWorkout(p,day,pending,confirmed){
+ const sync={pending}
+ const formDrafts=drafts
+ // Discard any poll started before the first optimistic mark.
+ version++;fetching=false
+ workoutSync=sync;saving=true
+ $('.workout-sync').textContent='Сохраняю отметки…'
+ try{
+  while(sync.pending.size){
+   const marks=[...sync.pending].map(([i,done])=>({i,done}))
+   sync.pending.clear()
+   const rev=p.rev
+   const result=await api('save',{action:'ticks',id:p.id,day,rev,marks})
+   if(workoutSync!==sync)return
+   confirmed=result.done
+   p.rev=result.rev
+   const local=formDrafts.read(p.id)
+   if(local?.rev===rev)await formDrafts.write(p.id,{...local,rev:result.rev},true)
+  }
+ }catch(err){
+  if(workoutSync!==sync)return
+  workoutSync=null
+  p.done=confirmed;paintWorkout(p)
+  const updated=await refresh(true,day)
+  toast(updated?'Проверь отметки. Часть изменений могла не сохраниться.':err.message)
+ }finally{
+  workoutSync=null;saving=false
+  $('.workout-sync')?.replaceChildren()
  }
 }
 async function save(data){
@@ -244,14 +324,13 @@ async function save(data){
  main.inert=true
  if(action==='plan')modal.inert=true
  try{
-  const result=await api('save',{id:p?.id,rev:p?.rev,day,...data})
+  await api('save',{id:p?.id,rev:p?.rev,day,...data})
   if(!state)return
   const kept=isText&&(drafts.read(p.id)!==submitted||await drafts.write(p.id,null))
-  if(action==='tick'&&local&&local.rev===p.rev)await drafts.write(p.id,{...local,rev:result.rev},true)
   dirty=false;modal.close()
-  const previous={selected,filter,detail:document.body.classList.contains('detail')}
+  const previous={selected,filter,reviewing,detail:document.body.classList.contains('detail')}
   if(action==='reply'){
-   filter='Все'
+   filter='Все';reviewing=false
    document.body.classList.remove('detail')
   }
   const updated=await refresh(true,day)
@@ -260,8 +339,13 @@ async function save(data){
    if(next.day===day||await refresh(true,next.day))review(next)
    else return toast('Ответ сохранён. Не удалось открыть следующий отчёт.')
   }
+  if(updated&&action==='reply'&&!state.queue.length&&previous.reviewing){
+   reviewComplete=true
+   render()
+   $('.review-complete').scrollIntoView({block:'nearest'})
+  }
   if(!updated&&state&&action==='reply'){
-   selected=previous.selected;filter=previous.filter
+   selected=previous.selected;filter=previous.filter;reviewing=previous.reviewing
    document.body.classList.toggle('detail',previous.detail)
   }
   const success=action==='report'?'Отчёт получен · фото: '+data.images.length:'Сохранено'
@@ -312,6 +396,7 @@ function toastInDialog(msg){const p=document.createElement('p');p.textContent=ms
 document.onclick=async e=>{
  const cmd=e.target.closest('[data-act]')?.dataset.act
  if(cmd==='close'&&!state)return modal.close()
+ if(state&&cmd?.startsWith('tick:'))return markExercise(Number(cmd.split(':')[1]))
  if(!cmd||saving||reading||!state)return
  const [action,v]=cmd.split(':'),p=byId()
  try{
@@ -338,6 +423,16 @@ document.onclick=async e=>{
   }
   if(action==='previous'||action==='next')return changeDay(offsetDay(action==='previous'?-1:1))
   if(action==='today')return changeDay('')
+  if(action==='answer-date'&&state.pastReplies.some(reply=>reply.day===v)){
+   if(await changeDay(v))$('#coach-answer')?.focus()
+   return
+  }
+  if(action==='previous-answer'){
+   const history=$('.day-history')
+   history.open=true
+   history.querySelector('summary').focus()
+   return
+  }
   if(action==='discard'&&confirm('Сбросить черновик и вернуть данные с сервера?')){
    saving=true;main.inert=true
    try{
@@ -357,7 +452,9 @@ document.onclick=async e=>{
    try{await navigator.clipboard.writeText($('#link').value);toastInDialog('Ссылка скопирована')}
    catch{$('#link').select();toastInDialog('Скопируй выделенную ссылку вручную.')}
   }
-  if(['select','filter','back'].includes(action))dirty=false
+  if(['select','filter','back'].includes(action)){
+   dirty=false;reviewing=false;reviewComplete=false
+  }
   if(action==='tol')show('<form id="tol"><div class="spread"><h2>Отклонения</h2>'+close()+'</div><label>Допуск для каждого показателя, %<input type="number" min="0" max="50" name="tol" required value="'+state.u.tol+'"></label><button class="primary">Применить</button></form>')
   if(action==='filter'){filter=v;render()}
   if(action==='select'){selected=+v;document.body.classList.add('detail');render()}
@@ -369,7 +466,6 @@ document.onclick=async e=>{
    modal.querySelector('[name=ex]').value=['Тяга верхнего блока · 4 × 10\nТяга гантели · 3 × 12\nСгибание рук · 3 × 10','Жим лёжа · 4 × 10\nЖим гантелей · 3 × 12\nБабочка · 3 × 15','Жим ногами · 4 × 10\nВыпады · 3 × 12'][+v]
   }
   if(action==='phrase'){$('[name=reply]').value=v;remember()}
-  if(action==='tick'&&state.d===state.today)await save({action:'tick',i:+v})
   if(action==='remove'){draft.splice(+v,1);files();remember()}
   if(action==='photo'||action==='original'){
    const images=state.u.coach&&action==='photo'?draft:p.images,i=+v
@@ -385,11 +481,11 @@ document.onclick=async e=>{
      const values=await recognize(img)
      if(values.some(n=>n!==null))found.push({i,values})
     }
-    show('<div class="spread"><h2>Проверь КБЖУ</h2>'+close()+'</div><p>Снимки не суммируются. Выбери дневной итог. Пропуски можно оставить пустыми.</p>'+(found.map(({i,values})=>'<h3>Снимок '+(i+1)+'</h3>'+btn('apply:'+JSON.stringify(values),values.map((n,j)=>labels[j]+' '+(n??'—')).join(' · '))).join('')||'<p>Не удалось прочитать цифры. Можно отправить только фото.</p>'))
+    show('<div class="spread"><h2>Проверь КБЖУ</h2>'+close()+'</div><p>Выбери один снимок с итогом. Он заменит все четыре поля, включая пропуски.</p>'+(found.map(({i,values})=>'<h3>Снимок '+(i+1)+'</h3>'+btn('apply:'+JSON.stringify(values),values.map((n,j)=>labels[j]+' '+(n??'—')).join(' · '))).join('')||'<p>Не удалось прочитать цифры. Можно отправить только фото.</p>'))
    }finally{reading=false;files()}
   }
   if(action==='apply'){
-   JSON.parse(v).forEach((n,j)=>{if(n!==null)$('#report').elements['n'+j].value=n})
+   JSON.parse(v).forEach((n,j)=>{$('#report').elements['n'+j].value=n??''})
    remember();modal.close()
   }
  }catch(err){if(modal.open)toastInDialog(err.message);else toast(err.message)}
