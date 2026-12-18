@@ -7,7 +7,7 @@ const first=group(0).find(r=>r[1]===1) || group(3)[0] || items[0]
 let stage=3,filter=-1,selected=group(3)[0]
 $('time').textContent=snapshot.date
 $('#meta').textContent=snapshot.tests+' тестов пройдено · версия '+snapshot.commit
-$('#lead').textContent='Программу можно выдать на несколько недель. История сохраняет выполненные упражнения и ответы. Перед показом осталось проверить Vivo и выбрать место встречи.'
+$('#lead').textContent='Все семь замечаний из разбора исправлены. Перед показом осталось проверить новую версию на Vivo и выбрать место встречи.'
 const oval=(r,attrs)=>`<rect x="${-102-r}" y="${-r}" width="${204+2*r}" height="${2*r}" rx="${r}" fill="none" ${attrs}/>`
 const lines=Array.from({length:7},(_,i)=>oval(80+i*11,'stroke="#555c55" stroke-width="1"')).join('')
 $('#track').innerHTML=`<defs><linearGradient id="lane" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#86bd37"/><stop offset=".6" stop-color="#c0fa57"/><stop offset="1" stop-color="#ddff91"/></linearGradient></defs>
@@ -24,11 +24,11 @@ const order=[3,0,1,2]
 const nav=$('nav')
 function draw(){
  $(".work").append($("#detail"))
- nav.innerHTML=order.map(i=>`<button aria-pressed="${stage===i}"><span class="summary"><span>${stages[i]}</span><b>${i===3?'':ready(i)+' / '}${group(i).length}</b></span><span class="meter">${group(i).map(r=>`<span class="s${r[1]}"></span>`).join('')}</span></button>`).join('')
+ nav.innerHTML=order.map(i=>`<button aria-pressed="${stage===i}"><span class="summary"><span>${stages[i]}</span><b>${ready(i)} / ${group(i).length}</b></span><span class="meter">${group(i).map(r=>`<span class="s${r[1]}"></span>`).join('')}</span></button>`).join('')
  ;[...nav.children].forEach((el,pos)=>el.onclick=()=>{const i=order[pos];stage=i;filter=-1;selected=group(i).find(r=>r[1])||group(i)[0];draw();nav.children[pos].focus({preventScroll:true})})
  $('#heading').textContent=stages[stage]
  const set=group(stage)
- $('#counter').textContent=stage===3?'Найдено '+set.length:'Осталось '+(set.length-ready(stage))
+ $('#counter').textContent=stage===3?'Исправлено '+ready(stage)+' из '+set.length:'Осталось '+(set.length-ready(stage))
  const filters=$('.filters')
  filters.replaceChildren()
  ;['Все',...labels].forEach((l,i)=>{
