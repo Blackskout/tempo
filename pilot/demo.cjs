@@ -46,7 +46,7 @@ function demo(app,{db,store,customerURL}){
     const client=user.get('client'),today=day()
     if(seededDay!==today){
       const row=store.load(client.id,today)
-      if(!row.rev)store.save(client.id,today,{...row,title:'Тренировка в зале',ex:['Жим гантелей · 3 × 10','Тяга верхнего блока · 3 × 12','Жим ногами · 3 × 10']})
+      if(!row.rev&&!db.prepare('SELECT 1 FROM workouts WHERE uid=? LIMIT 1').get(client.id))store.save(client.id,today,{...row,title:'Тренировка в зале',ex:['Жим гантелей · 3 × 10','Тяга верхнего блока · 3 × 12','Жим ногами · 3 × 10']})
       seededDay=today
     }
     next()

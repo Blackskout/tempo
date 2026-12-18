@@ -177,7 +177,7 @@ function changedPlan(){
  return !!form&&form.dataset.initial!==JSON.stringify([...new FormData(form)])
 }
 function canClosePlan(){
- return !saving&&(!changedPlan()||confirm('Закрыть программу без сохранения изменений?'))
+ return !saving&&(!(changedPlan()||programme.changed())||confirm('Закрыть программу без сохранения изменений?'))
 }
 modal.addEventListener('cancel',e=>{if(!canClosePlan())e.preventDefault()})
 async function conflict(action,day,id){
@@ -323,6 +323,7 @@ document.onclick=async e=>{
   if(action==='filter'){filter=v;render()}
   if(action==='select'){selected=+v;document.body.classList.add('detail');render()}
   if(action==='back'){document.body.classList.remove('detail');render()}
+  if(action==='schedule')return await programme.open(p)
   if(action==='plan')plan(p)
   if(action==='sample'){
    modal.querySelector('[name=title]').value=e.target.textContent
@@ -355,7 +356,7 @@ document.onclick=async e=>{
  }catch(err){if(modal.open)toastInDialog(err.message);else toast(err.message)}
 }
 window.addEventListener('beforeunload',e=>{
- if(drafts?.unsafe||drafts?.pending||saving||changedPlan()){e.preventDefault();e.returnValue=''}
+ if(drafts?.unsafe||drafts?.pending||saving||changedPlan()||programme.changed()){e.preventDefault();e.returnValue=''}
 })
 if(code)auth()
 else {main.textContent='Загружаю…';refresh(true).then(ok=>{if(ok)entryUI.signedIn()})}

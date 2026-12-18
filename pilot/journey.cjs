@@ -62,6 +62,11 @@ async function run(){
     await act(c,'filter:На проверке')
     await act(c,'select:'+who.id)
     await c.waitForSelector('#reply')
+    const path='/program/'+who.id
+    const programme=await call(c,path)
+    await call(b,path,null,403)
+    await call(c,path,{stamp:programme.stamp,sessions:[...programme.sessions,{date:'2026-12-17',title:'Ноги',ex:['Жим ногами']}]})
+    assert.equal((await call(a,'/state')).rows[0].upcoming.title,'Ноги')
     const update=require('node:events').once(child,'message')
     child.send('advance')
     await update
@@ -69,6 +74,11 @@ async function run(){
     if(!await c.locator('.tabs').isVisible())await act(c,'back')
     await c.waitForSelector('.tabs')
     assert.deepEqual((await call(a,'/state')).rows[0].goal,plan.goal)
+    const tomorrow=(await call(a,'/state')).rows[0]
+    assert.equal(tomorrow.title,'Ноги')
+    assert.deepEqual(tomorrow.done,[])
+    await call(a,'/save',{action:'tick',i:0,id:who.id,day:'2026-12-17',rev:tomorrow.rev})
+    assert.deepEqual((await call(a,'/state')).rows[0].done,[0])
     await act(c,'previous')
     await c.waitForFunction(()=>document.querySelector('#day')?.value==='2026-12-16')
     await act(c,'select:'+who.id)

@@ -184,7 +184,16 @@ function init(db) {
     uid INTEGER NOT NULL, day TEXT NOT NULL, rev INTEGER NOT NULL, entry TEXT NOT NULL,
     PRIMARY KEY(uid,day,rev), FOREIGN KEY(uid,day) REFERENCES workouts(uid,day)
   )`)
-  return {load, save, image, stamp}
+  // The caller reads and validates the whole schedule inside this transaction.
+  function batch(id,changes) {
+    return transaction(db,()=>{
+      for(const [date,row] of changes()){
+        if(row.rev!==revision(id,date))throw Object.assign(Error('Расписание изменилось'),{codeStatus:409})
+        write(id,date,row,row.rev+1)
+      }
+    })
+  }
+  return {load, save, image, stamp, batch}
 }
 
 module.exports = {init}

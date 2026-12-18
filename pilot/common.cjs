@@ -9,9 +9,9 @@ function text(value, max) {
 const hash = value => crypto.createHash('sha256').update(value).digest('hex')
 const token = () => crypto.randomBytes(32).toString('hex')
 const day = () => new Date(Date.now()+10800000).toISOString().slice(0,10)
-function dateKey(value) {
+function dateKey(value, latest=day()) {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) ||
-      value < '2020-01-01' || value > day() || !Number.isFinite(Date.parse(value)) ||
+      value < '2020-01-01' || value > latest || !Number.isFinite(Date.parse(value)) ||
       new Date(value).toISOString().slice(0,10) !== value) fail('Проверь дату')
   return value
 }

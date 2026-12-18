@@ -1,0 +1,50 @@
+const {day,dateKey,text,hash,fail}=require('./common.cjs')
+
+module.exports=function program(app,{db,store,access,revise}){
+  const query=db.prepare(`SELECT day,title,exercises,completed FROM workouts
+    WHERE uid=? AND day>=? AND (title<>'' OR exercises<>'[]') ORDER BY day`)
+  function read(id){
+    const today=day()
+    const last=new Date(Date.parse(today)+180*86400000).toISOString().slice(0,10)
+    const sessions=query.all(id,today).map(r=>({
+      date:r.day,title:r.title,ex:JSON.parse(r.exercises),done:JSON.parse(r.completed)
+    }))
+    return {today,last,sessions,stamp:hash(JSON.stringify([id,today,sessions]))}
+  }
+  app.get('/program/:id',(req,res)=>{
+    const id=Number(req.params.id)
+    access(req.user,id)
+    res.json(read(id))
+  })
+  app.post('/program/:id',(req,res)=>{
+    const id=Number(req.params.id),body=req.body
+    if(req.user.coach)fail('Только для тренера',403)
+    store.batch(id,()=>{
+      access(req.user,id)
+      const current=read(id)
+      if(body.stamp!==current.stamp)fail('Расписание или отметки изменились. Открой программу заново и сверь занятия.',409)
+      if(!Array.isArray(body.sessions)||body.sessions.length>60)fail('До 60 занятий в программе')
+      const next=new Map()
+      for(const s of body.sessions){
+        const date=dateKey(s?.date,current.last)
+        if(date<current.today||next.has(date))fail('Выбери разные даты, начиная с сегодняшнего дня')
+        if(!Array.isArray(s.ex)||s.ex.length>40)fail('До 40 упражнений за занятие')
+        const title=text(s.title,100),ex=s.ex.map(x=>text(x,160)).filter(Boolean)
+        if(!title||!ex.length)fail('Укажи название и упражнения для каждого занятия')
+        next.set(date,{title,ex})
+      }
+      const dates=new Set([...next.keys(),...current.sessions.map(s=>s.date)])
+      const updates=[]
+      for(const date of dates){
+        const row=store.load(id,date)
+        const {title,ex}=next.get(date)??{title:'',ex:[]}
+        if(row.title===title&&JSON.stringify(row.ex)===JSON.stringify(ex))continue
+        if(row.done.length&&!body.confirm)fail('Подтверди изменение начатой тренировки')
+        revise(row,title,ex)
+        updates.push([date,row])
+      }
+      return updates
+    })
+    res.json({saved:true})
+  })
+}

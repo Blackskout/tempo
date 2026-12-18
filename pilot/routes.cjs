@@ -55,12 +55,15 @@ function routes(app,{db,store}) {
   function access(u,id) {
     if(!Number.isSafeInteger(id) || (u.coach ? id!==u.id : !member.get(id,u.id)))fail('Нет доступа',403)
   }
+  require('./program.cjs')(app,{db,store,access,revise})
+  const upcoming=db.prepare("SELECT day,title FROM workouts WHERE uid=? AND day>? AND exercises<>'[]' ORDER BY day LIMIT 1")
   // Retain a bounded set of lightweight revision maps, never full reports or pictures.
   const versions=new Map()
   app.get('/state',(req,res)=>{
     const u=req.user,today=day(),d=dateKey(req.query.day??today)
     const list=u.coach?[{id:u.id,name:u.name}]:people.all(u.id)
-    const map=new Map(list.map(p=>[p.id,JSON.stringify([p.name,store.stamp(p.id,d)])]))
+    if(d===today)for(const p of list)p.upcoming=upcoming.get(p.id,today)
+    const map=new Map(list.map(p=>[p.id,JSON.stringify([p.name,store.stamp(p.id,d),p.upcoming])]))
     const stamp=hash(JSON.stringify([u.scope,u.tol,today,d,[...map]]))
     const prior=req.headers['x-version']
     if(prior===stamp)return res.status(204).end()

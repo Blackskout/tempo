@@ -153,3 +153,24 @@ h1,.hero,.exercise,#account{overflow-wrap:anywhere}
 .day-history{margin:16px 0;overflow-wrap:anywhere}
 .day-history summary{cursor:pointer;color:var(--lime);padding:10px 0;font-weight:800}
 .day-history section{padding:12px 0;border-top:1px solid #393a40}
+dialog:has(#schedule){width:min(94vw,640px)}
+#sessions details{border:1px solid var(--edge);background:#121316;border-radius:16px;margin:12px 0;padding:0 16px 10px}
+#sessions summary{display:grid;grid-template-columns:1fr auto;align-items:center;gap:4px 12px;cursor:pointer;padding:14px 0 4px}
+#sessions summary small{color:var(--lime);grid-column:1/-1}
+#sessions summary span{font-size:13px;color:var(--soft)}
+#sessions summary span:after{content:' ＋';color:white}
+#sessions [open] summary span:after{content:' −'}
+#sessions [open]{border-color:#687c51}
+.session-body{display:grid;grid-template-columns: minmax(160px,2fr) minmax(0,3fr);gap:10px}
+.session-body label{margin:6px 0;min-width:0}
+.session-body :is(label:last-of-type,.actions,p){grid-column:1/-1}
+.session-body input,.session-body textarea{background:#1b1c21;min-width:0}
+.drop,#schedule-error{color:#ffb1a6}
+.schedule-tools{position:sticky;bottom:0;background:var(--panel);display:flex;gap:8px;padding:10px 0}
+#schedule .schedule-tools button{margin:0;white-space:nowrap;flex:1}
+#schedule .schedule-tools .primary{flex:2}
+@media(max-width:520px){
+ .session-body{display:block}
+ .schedule-tools{flex-wrap:wrap}
+ #schedule .schedule-tools button{padding:12px 7px;font-size:13px}
+}
