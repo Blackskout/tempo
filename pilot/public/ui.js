@@ -214,7 +214,7 @@ async function save(data){
   }
   const messages=[]
   if(local&&local.rev!==p.rev)messages.push('Данные на сервере изменились. Отправить твой черновик поверх обновлённых данных?')
-  if(action==='report'&&p.reply)messages.push('При повторной отправке ответ тренера будет сброшен. Продолжить?')
+
   if(messages.length&&!confirm(messages.join('\n')))return
   if(!local)remember(true)
  }
@@ -264,7 +264,7 @@ document.onsubmit=async e=>{
   if(id==='plan'){
    const p=byId(),title=v.title.trim(),ex=v.ex.split('\n').map(s=>s.trim()).filter(Boolean)
    if(e.target.dataset.changed&&!confirm('Заменить обновлённый план и цели значениями из формы?'))return
-   if(p.done.length&&(p.title!==title||JSON.stringify(ex)!==JSON.stringify(p.ex))&&!confirm('При замене программы отметки клиента сбросятся. Продолжить?'))return
+   if(p.done.length&&(p.title!==title||JSON.stringify(ex)!==JSON.stringify(p.ex))&&!confirm('Отметки сохранятся. Выполненные строки, которые изменены или убраны, останутся в истории дня. Продолжить?'))return
    await save({action:id,title,ex,goal:num(f),confirm:true})
   }
  }catch(err){if(modal.open)toastInDialog(err.message);else toast(err.message)}

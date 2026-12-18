@@ -92,6 +92,8 @@ function init(db) {
       data.note = row.note
       data.sent = row.sent
     }
+    const history=sql('SELECT entry FROM day_history WHERE uid=? AND day=? ORDER BY rev DESC').all(id,day)
+    if(history.length)data.history=history.map(r=>JSON.parse(r.entry))
     return data
   }
 
@@ -147,6 +149,9 @@ function init(db) {
       ON CONFLICT(uid,day) DO UPDATE SET title=excluded.title, exercises=excluded.exercises,
         completed=excluded.completed, rev=excluded.rev`)
       .run(id, day, row.title, JSON.stringify(row.ex), JSON.stringify(row.done), rev)
+    if (row.archive) {
+      sql('INSERT INTO day_history VALUES(?,?,?,?)').run(id,day,rev,JSON.stringify(row.archive))
+    }
     if (row.sent) saveReport(id, day, row)
     return rev
   }
@@ -175,6 +180,10 @@ function init(db) {
     db.exec('PRAGMA user_version=' + version)
   })
 
+  db.exec(`CREATE TABLE IF NOT EXISTS day_history(
+    uid INTEGER NOT NULL, day TEXT NOT NULL, rev INTEGER NOT NULL, entry TEXT NOT NULL,
+    PRIMARY KEY(uid,day,rev), FOREIGN KEY(uid,day) REFERENCES workouts(uid,day)
+  )`)
   return {load, save, image, stamp}
 }
 

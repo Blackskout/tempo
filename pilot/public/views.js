@@ -73,6 +73,14 @@ function draftNotice(p){
    <div class="draft-info"><span id="draftStatus" role="status"></span>
     <button type="button" data-act="discard" hidden>Сбросить черновик</button></div>`
 }
+function dayHistory(p){
+ if(!p.history)return ''
+ return `<details class="day-history"><summary>История дня · ${p.history.length}</summary>
+ ${p.history.map(h=>h.removed?
+   `<section><b>Выполнено до правки · ${esc(h.title)}</b>${h.removed.map(x=>'<p>✓ '+esc(x)+'</p>').join('')}</section>`:
+   `<section><b>Ответ к отчёту за ${new Date(h.sent).toLocaleTimeString('ru-RU',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/Moscow'})} МСК</b>
+   <p>КБЖУ · ${esc(h.values.join(' / '))}</p><p class="note">${esc(h.note)}</p><p class="note">Тренер · ${esc(h.reply)}</p></section>`).join('')}</details>`
+}
 function panel(p){
  const local=drafts.read(p.id)
  return `<div class="spread">
@@ -84,6 +92,7 @@ function panel(p){
   </div>
   <h3>${esc(p.title||'Нет программы')}</h3>
   ${p.ex.map((x,i)=>'<p class="exercise">'+(p.done.includes(i)?'✓ ':'○ ')+esc(x)+'</p>').join('')}
+  ${dayHistory(p)}
   <h3>Питание${p.sent?' · цель при отправке':''}</h3>
   ${labels.map((l,i)=>`<div class="spread nutrient"><span>${l}</span><b class="${outside(p,i)?'warn':''}">${p.values?.[i]??'—'} / ${goalFor(p)[i]}</b></div>`).join('')}
   ${p.sent?`${shots(p.images,false)}<p class="note">${esc(p.note||'Без комментария')}</p>
@@ -111,12 +120,14 @@ function client(){
      <h2>${esc(p.title||(history?'Нет программы':'Ждём программу'))}</h2><span>${p.done.length} из ${p.ex.length} упражнений</span>
    </div>
    ${p.ex.map((v,i)=>`<button type="button" data-act="tick:${i}" class="exercise ${p.done.includes(i)?'done':''}" ${history?'disabled':''}>${p.done.includes(i)?'✓ ':'○ '}${esc(v)}</button>`).join('')}
+   ${dayHistory(p)}
    <article><div class="spread"><h2>Питание</h2>${tag(p)}</div>
      <p>Цель${p.sent?' при отправке':''} · ${goal[0]} ккал　Б ${goal[1]}　Ж ${goal[2]}　У ${goal[3]}</p>
      <form id="report">
        ${draftNotice(p)}
        <div id="files"></div>${fields(local?.values??p.values)}
        <label>Комментарий<textarea name="note" maxlength="800">${esc(local?.note??p.note)}</textarea></label>
+       ${p.reply?'<p>После обновления отчёт снова поступит на проверку. Ответ останется в истории дня.</p>':''}
        <button class="primary">${p.sent?'Обновить отчёт':'Отправить отчёт'}</button>
      </form>
    </article></section>`

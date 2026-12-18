@@ -150,3 +150,6 @@ h1,.hero,.exercise,#account{overflow-wrap:anywhere}
 .demo button span{display:block;font-weight:500;opacity:.8;font-size:13px;margin-top:3px}
 .demo small{color:var(--lime)}
 .demo .pilot-note{font-size:13px;margin:20px 0 0}
+.day-history{margin:16px 0;overflow-wrap:anywhere}
+.day-history summary{cursor:pointer;color:var(--lime);padding:10px 0;font-weight:800}
+.day-history section{padding:12px 0;border-top:1px solid #393a40}

@@ -4,17 +4,30 @@ function nutrients(values,min) {
     fail('Проверь КБЖУ')
   return values
 }
+// Match equal lines by occurrence, so one tick never completes two identical exercises.
+function revise(row,title,ex) {
+  const available=ex.map((name,i)=>({name,i}))
+  const removed=[],done=[]
+  row.ex.forEach((name,i)=>{
+    const at=available.findIndex(x=>x.name===name)
+    const match=at<0?null:available.splice(at,1)[0]
+    if(!row.done.includes(i))return
+    if(match)done.push(match.i)
+    else removed.push(name)
+  })
+  if(removed.length)row.archive={title:row.title,removed}
+  Object.assign(row,{title,ex,done})
+}
 function edit(row,b,coach) {
   if(coach && b.action==='plan') {
     if(!Array.isArray(b.ex)||b.ex.length>40)fail('До 40 упражнений')
     const ex=b.ex.map(x=>text(x,160)).filter(Boolean)
     const changed=JSON.stringify(ex)!==JSON.stringify(row.ex)||row.title!==text(b.title,100)
     if(changed && row.done.length && b.confirm!==true)fail('Клиент уже начал тренировку')
-    if(changed)row.done=[]
-    row.title=text(b.title,100)
-    row.ex=ex
+    if(changed)revise(row,text(b.title,100),ex)
     row.goal=nutrients(b.goal,1)
   } else if(coach && b.action==='reply' && row.sent) {
+    if(row.reply&&row.reply!==text(b.reply,800))archiveReply(row)
     row.reply=text(b.reply,800)
     if(!row.reply)fail('Добавь ответ')
   } else if(!coach && b.action==='tick') {
@@ -29,8 +42,12 @@ function edit(row,b,coach) {
       const jpeg=Buffer.from(src.slice(23),'base64')
       if(jpeg.length<4||jpeg.at(-2)!==255||jpeg.at(-1)!==217)fail('Снимок повреждён')
     }
+    if(row.reply)archiveReply(row)
     Object.assign(row,{images:b.images,values:nutrients(b.values,0),note:text(b.note,800),sent:Date.now(),reply:''})
   } else fail('Действие недоступно',403)
+}
+function archiveReply(row){
+  row.archive={reply:row.reply,values:row.values,note:row.note,sent:row.sent}
 }
 function routes(app,{db,store}) {
   const people=db.prepare('SELECT id,name FROM users WHERE coach=? AND disabled=0 ORDER BY id')
