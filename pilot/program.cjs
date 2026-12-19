@@ -1,11 +1,33 @@
 const {day,dateKey,text,hash,fail}=require('./common.cjs')
 
-module.exports=function program(app,{db,store,access,revise}){
+function programWindow(today=day()){
+  return {today,last:new Date(Date.parse(today)+180*86400000).toISOString().slice(0,10)}
+}
+
+function validateSessions(sessions,{today,last}){
+  if(!Array.isArray(sessions)||sessions.length>60)fail('До 60 занятий в программе')
+  const next=new Map()
+  for(const s of sessions){
+    const date=dateKey(s?.date,last)
+    if(date<today||next.has(date))fail('Выбери разные даты, начиная с сегодняшнего дня')
+    if(s.rest===true){
+      if(typeof s.required!=='boolean'||s.ex?.length)fail('Проверь параметры отдыха')
+      next.set(date,{title:'День отдыха',ex:[],rest:true,required:s.required})
+      continue
+    }
+    if(!Array.isArray(s.ex)||s.ex.length>40)fail('До 40 упражнений за занятие')
+    const title=text(s.title,100),ex=s.ex.map(x=>text(x,160)).filter(Boolean)
+    if(!title||!ex.length)fail('Укажи название и упражнения для каждого занятия')
+    next.set(date,{title,ex})
+  }
+  return next
+}
+
+function program(app,{db,store,access,revise}){
   const query=db.prepare(`SELECT day,title,exercises,completed,required FROM workouts LEFT JOIN rest_days USING(uid,day)
     WHERE uid=? AND day>=? AND (required IS NOT NULL OR title<>'' OR exercises<>'[]') ORDER BY day`)
   function read(id){
-    const today=day()
-    const last=new Date(Date.parse(today)+180*86400000).toISOString().slice(0,10)
+    const {today,last}=programWindow()
     const sessions=query.all(id,today).map(r=>({
       date:r.day,...(r.required===null?{}:{rest:true,required:Boolean(r.required)}),title:r.title,ex:JSON.parse(r.exercises),done:JSON.parse(r.completed)
     }))
@@ -23,21 +45,7 @@ module.exports=function program(app,{db,store,access,revise}){
       access(req.user,id)
       const current=read(id)
       if(body.stamp!==current.stamp)fail('Расписание или отметки изменились. Открой программу заново и сверь занятия.',409)
-      if(!Array.isArray(body.sessions)||body.sessions.length>60)fail('До 60 занятий в программе')
-      const next=new Map()
-      for(const s of body.sessions){
-        const date=dateKey(s?.date,current.last)
-        if(date<current.today||next.has(date))fail('Выбери разные даты, начиная с сегодняшнего дня')
-        if(s.rest===true){
-          if(typeof s.required!=='boolean'||s.ex?.length)fail('Проверь параметры отдыха')
-          next.set(date,{title:'День отдыха',ex:[],rest:true,required:s.required})
-          continue
-        }
-        if(!Array.isArray(s.ex)||s.ex.length>40)fail('До 40 упражнений за занятие')
-        const title=text(s.title,100),ex=s.ex.map(x=>text(x,160)).filter(Boolean)
-        if(!title||!ex.length)fail('Укажи название и упражнения для каждого занятия')
-        next.set(date,{title,ex})
-      }
+      const next=validateSessions(body.sessions,current)
       const dates=new Set([...next.keys(),...current.sessions.map(s=>s.date)])
       const updates=[]
       for(const date of dates){
@@ -54,3 +62,5 @@ module.exports=function program(app,{db,store,access,revise}){
     res.json({saved:true})
   })
 }
+
+module.exports={program,programWindow,validateSessions}

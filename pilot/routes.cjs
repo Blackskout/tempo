@@ -75,7 +75,7 @@ function routes(app,{db,store}) {
   function access(u,id) {
     if(!Number.isSafeInteger(id) || (u.coach ? id!==u.id : !member.get(id,u.id)))fail('Нет доступа',403)
   }
-  require('./program.cjs')(app,{db,store,access,revise})
+  require('./program.cjs').program(app,{db,store,access,revise})
   const upcoming=db.prepare("SELECT day,title FROM workouts WHERE uid=? AND day>? AND exercises<>'[]' ORDER BY day LIMIT 1")
   // Retain a bounded set of lightweight revision maps, never full reports or pictures.
   const versions=new Map()

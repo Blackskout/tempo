@@ -3,11 +3,11 @@ const labels=['Готово','Проверить','Предстоит','Сбро
 const group=i=>items.filter(r=>r[0]===i)
 const ready=i=>group(i).filter(r=>r[1]===0).length
 const done=ready(0),n=group(0).length
-const first=group(0).find(r=>r[1]===1) || group(3)[0] || items[0]
-let stage=3,filter=-1,selected=group(3)[0]
+const first=group(1).find(r=>r[1]===1) || group(3)[0] || items[0]
+let stage=1,filter=-1,selected=group(1)[0]
 $('time').textContent=snapshot.date
 $('#meta').textContent=snapshot.tests+' тестов пройдено · версия '+snapshot.commit
-$('#lead').textContent='Демо с вымышленными клиентами готово. Отчёт с двумя снимками и ответ проверены на Vivo и Mac. Осталось выбрать способ показа.'
+$('#lead').textContent='В ТЕМП появился мобильный сценарий тренера и клиента. Приглашение, получение программы и отчёт с двумя снимками проверены на Android. Следующая проверка — запуск на симуляторе iPhone.'
 const oval=(r,attrs)=>`<rect x="${-102-r}" y="${-r}" width="${204+2*r}" height="${2*r}" rx="${r}" fill="none" ${attrs}/>`
 const lines=Array.from({length:7},(_,i)=>oval(80+i*11,'stroke="#555c55" stroke-width="1"')).join('')
 $('#track').innerHTML=`<defs><linearGradient id="lane" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#86bd37"/><stop offset=".6" stop-color="#c0fa57"/><stop offset="1" stop-color="#ddff91"/></linearGradient></defs>

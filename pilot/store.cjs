@@ -206,7 +206,11 @@ function init(db) {
     })
   }
   require('./reporting.cjs').setup(db)
-  return {load, save, image, stamp, batch}
+  // Called in the same transaction that creates the client account.
+  function initializeProgram(id,sessions) {
+    for(const [date,session] of sessions)write(id,date,{...load(id,date),...session},1)
+  }
+  return {load, save, image, stamp, batch, initializeProgram}
 }
 
 module.exports = {init}

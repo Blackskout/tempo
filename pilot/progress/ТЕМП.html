@@ -95,7 +95,7 @@ footer{padding:18px 0 38px;border-top:1px solid var(--line);font-size:13px;displ
 <body><header><div class="wrap"><strong><i></i>ТЕМП</strong><span>Готовность проекта</span><time></time></div></header>
 <main class="wrap">
 <section class="hero">
-<div class="intro"><small>Ближайшая цель</small><h1>Показ тренеру</h1><p id="lead"></p><button id="next">Что ещё проверить <span>↘</span></button></div>
+<div class="intro"><small>Ближайшая цель</small><h1>Мобильный пилот</h1><p id="lead"></p><button id="next">Что ещё проверить <span>↘</span></button></div>
 <svg id="track" viewBox="0 0 520 254" aria-hidden="true"></svg>
 </section>
 <nav aria-label="Этапы проекта"></nav>
@@ -107,9 +107,12 @@ footer{padding:18px 0 38px;border-top:1px solid var(--line);font-size:13px;displ
 <footer><p>Счётчики показывают выполненные пункты каждого списка.</p><p id="meta"></p>
 <p>За рамками первой версии · Таймер отдыха, шаги, вход через Telegram и биометрия.</p></footer>
 </main><script>// Последний проверенный срез. Статус 0 — готово, 1 — нужна проверка, 2 — предстоит, 3 — потеря данных, 4 — ограничение.
-const snapshot={date:'18 декабря 2026',commit:'db0c9ce',tests:42}
+const snapshot={date:'19 декабря 2026',commit:'codex/tempo-kmp',tests:45}
 const stages=['Демонстрация','Пилот','Запуск','Исправления']
 const items=[
+[1,0,'ТЕМП на Android','Оба кабинета в одном приложении','На эмуляторе тренер создал программу и одноразовое приглашение. Клиент принял его, получил занятия и отправил отчёт с двумя снимками. Тренер открыл отчёт и отправил ответ.','Android-эмулятор · серверный сценарий mobile.test.cjs'],
+[1,1,'ТЕМП на iPhone','Kotlin-код собран, нужен запуск в симуляторе','Общие экраны и сетевой слой скомпилированы для iPhone и симулятора. Для сборки приложения и прогона интерфейса нужен полный Xcode на Mac.','Gradle · compileKotlinIosArm64 · compileKotlinIosSimulatorArm64'],
+[1,2,'Мобильный пилот вне дома','Подключение через HTTPS','Текущая сборка использует изолированный локальный сервер. Для внешнего пилота надо настроить постоянный HTTPS-адрес, мобильный вход и сборки обеих платформ.','mobile/README.md'],
 [3,0,'Экран проверки отчёта','Питание, снимки и ответ открываются первыми','Из очереди тренер сразу видит питание, фото и поле ответа. Тренировка ниже, её можно развернуть. После последнего ответа есть переход к сегодняшним клиентам.','test.cjs · Chrome, 390 × 664 · демо 18435'],
 [3,0,'Распознавание одного снимка','Пропуски остаются пустыми','Выбранный снимок заменяет все четыре поля. Если часть значений не распознана, цифры из старого снимка не переносятся.','test.cjs · распознавание полного и частичного снимков'],
 [3,0,'Быстрые отметки упражнений','Сразу видны и сохраняются по очереди','Несколько нажатий при задержанном запросе сохраняются в нужном порядке. Проверены повторное нажатие по одному упражнению и защита от устаревшей версии.','test.cjs · reporting.test.cjs'],
@@ -152,11 +155,11 @@ const labels=['Готово','Проверить','Предстоит','Сбро
 const group=i=>items.filter(r=>r[0]===i)
 const ready=i=>group(i).filter(r=>r[1]===0).length
 const done=ready(0),n=group(0).length
-const first=group(0).find(r=>r[1]===1) || group(3)[0] || items[0]
-let stage=3,filter=-1,selected=group(3)[0]
+const first=group(1).find(r=>r[1]===1) || group(3)[0] || items[0]
+let stage=1,filter=-1,selected=group(1)[0]
 $('time').textContent=snapshot.date
 $('#meta').textContent=snapshot.tests+' тестов пройдено · версия '+snapshot.commit
-$('#lead').textContent='Демо с вымышленными клиентами готово. Отчёт с двумя снимками и ответ проверены на Vivo и Mac. Осталось выбрать способ показа.'
+$('#lead').textContent='В ТЕМП появился мобильный сценарий тренера и клиента. Приглашение, получение программы и отчёт с двумя снимками проверены на Android. Следующая проверка — запуск на симуляторе iPhone.'
 const oval=(r,attrs)=>`<rect x="${-102-r}" y="${-r}" width="${204+2*r}" height="${2*r}" rx="${r}" fill="none" ${attrs}/>`
 const lines=Array.from({length:7},(_,i)=>oval(80+i*11,'stroke="#555c55" stroke-width="1"')).join('')
 $('#track').innerHTML=`<defs><linearGradient id="lane" x1="0" x2="1" y1="0" y2="1"><stop stop-color="#86bd37"/><stop offset=".6" stop-color="#c0fa57"/><stop offset="1" stop-color="#ddff91"/></linearGradient></defs>

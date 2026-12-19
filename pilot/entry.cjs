@@ -11,7 +11,7 @@ function checkReady(db) {
     throw Error('Сначала привяжите Яндекс ID во всех профилях ТЕМП и проверьте вход в режиме proxy')
 }
 
-function entry(app,{db,origin,cookie,issueSession,services,currentSid}) {
+function entry(app,{db,origin,cookie,issueSession,services,currentSid,enrollClient}) {
   checkReady(db)
   db.exec('CREATE TABLE IF NOT EXISTS coach_backup(uid INTEGER PRIMARY KEY REFERENCES users(id), digest TEXT NOT NULL UNIQUE)')
   const one=(q,...args)=>db.prepare(q).get(...args)
@@ -91,7 +91,7 @@ function entry(app,{db,origin,cookie,issueSession,services,currentSid}) {
       if(!coach)return 'expired'
       if(linked)return 'conflict'
       uid=run('INSERT INTO users(name,coach) VALUES(?,?)',flow.name,coach.id).lastInsertRowid
-      require('./reporting.cjs').enrol(db,uid)
+      enrollClient(uid,flow.key)
       run("INSERT INTO identities(uid,provider,subject) VALUES(?,'yandex',?)",uid,subject)
       run('DELETE FROM invites WHERE key=?',flow.key)
     }else if(flow.mode==='recover'){

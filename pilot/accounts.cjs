@@ -3,19 +3,28 @@ const express = require('express')
 const {rateLimit} = require('express-rate-limit')
 const QR = require('qrcode')
 const {fail,text,hash,token,transaction} = require('./common.cjs')
+const {programWindow,validateSessions} = require('./program.cjs')
+const {enrol} = require('./reporting.cjs')
 const password = (pw,salt) => new Promise((resolve,reject) =>
   crypto.scrypt(pw,salt,64,(err,v)=>err?reject(err):resolve(v.toString('hex'))))
-function accounts(app, {db, origin, local, customerURL, cookie, services}) {
+function accounts(app, {db, store, origin, local, customerURL, cookie, services}) {
   const run = (sql,...args) => db.prepare(sql).run(...args)
   const one = (sql,...args) => db.prepare(sql).get(...args)
   db.exec(`CREATE TABLE IF NOT EXISTS password_resets(
     uid INTEGER PRIMARY KEY REFERENCES users(id),key TEXT UNIQUE NOT NULL,expires INTEGER NOT NULL);
-    CREATE TABLE IF NOT EXISTS draft_scopes(uid INTEGER PRIMARY KEY REFERENCES users(id),scope TEXT NOT NULL)`)
+    CREATE TABLE IF NOT EXISTS draft_scopes(uid INTEGER PRIMARY KEY REFERENCES users(id),scope TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS invite_programs(
+      key TEXT PRIMARY KEY REFERENCES invites(key) ON DELETE CASCADE,sessions TEXT NOT NULL)`)
   for (const table of ['password_resets','sessions','invites']) run('DELETE FROM '+table+' WHERE expires<=?',Date.now())
   const limit=rateLimit({windowMs:60000,limit:18,validate:false})
   const small=express.json({limit:'3kb'})
   const yandexOnly=services?.yandexOnly===true
   const session=require('./sessions.cjs').sessions(db,{cookie,origin,yandexOnly})
+  function enrollClient(uid,key) {
+    enrol(db,uid)
+    const program=one('SELECT sessions FROM invite_programs WHERE key=?',key)
+    if(program)store.initializeProgram(uid,JSON.parse(program.sessions))
+  }
   function rotate(uid,pass) {
       run('UPDATE users SET pass=? WHERE id=? AND disabled=0',pass,uid)
       run('DELETE FROM sessions WHERE uid=?',uid)
@@ -25,7 +34,7 @@ function accounts(app, {db, origin, local, customerURL, cookie, services}) {
       identity.revoke(uid)
   }
   const install=yandexOnly?require('./entry.cjs').entry:require('./identity.cjs').identity
-  const identity=install(app,{db,origin,cookie,issueSession:session.issueSession,currentSid:session.currentSid,password,rotate,services})
+  const identity=install(app,{db,origin,cookie,issueSession:session.issueSession,currentSid:session.currentSid,password,rotate,services,enrollClient})
   if(yandexOnly)app.post(['/auth','/reset'],(req,res)=>res.sendStatus(403))
   app.post('/reset',limit,small,async(req,res)=>{
     const code=hash(text(req.body.code,64)),pw=text(req.body.password,100)
@@ -53,7 +62,7 @@ function accounts(app, {db, origin, local, customerURL, cookie, services}) {
     if(one('SELECT id FROM users WHERE login=?',login))fail('Логин занят')
 
      const created=run('INSERT INTO users(login,pass,name,coach) VALUES(?,?,?,?)',login,pass,name,invite.coach)
-      if(invite.coach)require('./reporting.cjs').enrol(db,created.lastInsertRowid)
+      if(invite.coach)enrollClient(created.lastInsertRowid,invite.key)
      run('DELETE FROM invites WHERE key=?',invite.key)
     })
     u=one('SELECT * FROM users WHERE login=?',login)
@@ -92,10 +101,20 @@ function accounts(app, {db, origin, local, customerURL, cookie, services}) {
   app.post('/logout',(req,res)=>{run('DELETE FROM sessions WHERE key=?',req.sid);res.clearCookie(cookie).json({})})
   app.post('/invite',async(req,res)=>{
    if(req.user.coach)fail('Только для тренера',403)
-   const code=token()
-   run('INSERT INTO invites VALUES(?,?,?)',hash(code),req.user.id,Date.now()+1800000)
-   const url=customerURL(req)+'/#'+code
-   res.json({url,qr:await QR.toDataURL(url,{width:280})})
+   const window=programWindow()
+   const sessions=req.body?.sessions===undefined?null:validateSessions(req.body.sessions,window)
+   if(sessions?.size===0)fail('Добавь хотя бы одно занятие')
+   const code=token(),key=hash(code),url=customerURL(req)+'/#'+code
+   const qr=await QR.toDataURL(url,{width:280})
+   if(session.user(req.sid)?.id!==req.user.id)fail('Войди заново',401)
+   // An invitation that includes today's training cannot carry it into the next Moscow day.
+   const expiresAt=Math.min(Date.now()+1800000,sessions?.has(window.today)?Date.parse(window.today+'T21:00:00Z'):Infinity)
+   if(expiresAt<=Date.now())fail('День изменился. Обнови даты и создай приглашение заново.',409)
+   transaction(db,()=>{
+     run('INSERT INTO invites VALUES(?,?,?)',key,req.user.id,expiresAt)
+     if(sessions)run('INSERT INTO invite_programs VALUES(?,?)',key,JSON.stringify([...sessions]))
+   })
+   res.json({url,qr,expiresAt})
   })
   app.post('/address',async(req,res)=>{
    if(req.user.coach)fail('Только для тренера',403)
