@@ -10,12 +10,16 @@ import org.jetbrains.skia.Image
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIViewController
 
-class TempoHost {
+class TempoHost(readSession: (String) -> String?, writeSession: (String, String?) -> Boolean) {
     private var invitation by mutableStateOf<String?>(null)
     private var photo by mutableStateOf<PhotoImport?>(null)
     private var requestPhoto: (() -> Unit)? = null
+    private val sessionStore = object : SessionStore {
+        override suspend fun read(): String? = readSession(pilotOrigin)
+        override suspend fun write(token: String?): Boolean = writeSession(pilotOrigin, token)
+    }
     val controller: UIViewController = ComposeUIViewController {
-        TempoApp(invitation, ::share, { requestPhoto?.invoke() }, photo, { photo = null })
+        TempoApp(invitation, ::share, { requestPhoto?.invoke() }, photo, { photo = null }, sessionStore)
     }
 
     fun openInvite(url: String) {

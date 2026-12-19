@@ -60,6 +60,7 @@ internal fun TempoApp(
     pickPhoto: () -> Unit,
     photo: PhotoImport?,
     photoConsumed: () -> Unit,
+    sessionStore: SessionStore,
 ) {
     var api by remember { mutableStateOf(TempoApi()) }
     val activeApi = api
@@ -68,6 +69,7 @@ internal fun TempoApp(
     var state by remember { mutableStateOf<State?>(null) }
     var program by remember { mutableStateOf<Program?>(null) }
     var busy by remember { mutableStateOf(false) }
+    var restoring by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var login by remember { mutableStateOf("") }
@@ -96,6 +98,13 @@ internal fun TempoApp(
         password = ""
         passwordVisible = false
         name = ""
+        restoring = false
+    }
+
+    suspend fun forgetSession() {
+        if (!sessionStore.write(null)) {
+            notice = "Не удалось удалить сохранённый вход на этом устройстве."
+        }
     }
 
     fun run(action: suspend () -> Unit) {
@@ -110,7 +119,10 @@ internal fun TempoApp(
                 throw e
             } catch (e: ApiFailure) {
                 error = e.message
-                if (e.status == 401) clearSession()
+                if (e.status == 401) {
+                    forgetSession()
+                    clearSession()
+                }
             } catch (_: Exception) {
                 error = "Не удалось связаться с сервером ТЕМП. Проверь подключение и повтори."
             } finally {
@@ -125,6 +137,12 @@ internal fun TempoApp(
         state = updated
     }
 
+    suspend fun enterCabinet() {
+        refresh()
+        tab = if (state?.u?.coach == null) TempoTab.Clients else TempoTab.Program
+        restoring = false
+    }
+
     fun closeDetail() {
         invite = null
         authoring = false
@@ -133,6 +151,18 @@ internal fun TempoApp(
         error = null
         notice = null
         state?.let { if (it.d != it.today) run { refresh() } }
+    }
+
+    LaunchedEffect(Unit) {
+        run {
+            val saved = sessionStore.read()?.takeIf(sessionTokenPattern::matches)
+            if (saved == null) {
+                restoring = false
+            } else {
+                api = TempoApi(saved)
+                enterCabinet()
+            }
+        }
     }
 
     LaunchedEffect(incomingInvite) {
@@ -174,6 +204,7 @@ internal fun TempoApp(
                             TempoBrand()
                             TextButton(enabled = !busy, onClick = {
                                 run {
+                                    forgetSession()
                                     try { api.logout() } finally { clearSession() }
                                 }
                             }) { Text("Выйти") }
@@ -193,6 +224,22 @@ internal fun TempoApp(
                         error?.let { StatusMessage(it, error = true) }
                         notice?.let { StatusMessage(it) }
                         when {
+                            current == null && restoring -> {
+                                Spacer(Modifier.height(20.dp))
+                                TempoBrand()
+                                PageTitle("Восстанавливаем вход", null, prominent = true)
+                                if (!busy && error != null) {
+                                    PrimaryAction("Повторить", enabled = true) { run { enterCabinet() } }
+                                    TextButton(onClick = {
+                                        run {
+                                            forgetSession()
+                                            clearSession()
+                                        }
+                                    }) {
+                                        Text("Войти заново")
+                                    }
+                                }
+                            }
                             current == null -> {
                                 Spacer(Modifier.height(20.dp))
                                 TempoBrand()
@@ -225,13 +272,16 @@ internal fun TempoApp(
                                     if (token == null) {
                                         error = "Вставь код или ссылку из приглашения."
                                     } else run {
-                                        api.authenticate(login.trim(), password, name, token)
+                                        val session = api.authenticate(login.trim(), password, name, token)
                                         password = ""
                                         passwordVisible = false
-                                        refresh()
-                                        tab = if (state?.u?.coach == null) TempoTab.Clients else TempoTab.Program
                                         joining = false
                                         code = ""
+                                        restoring = true
+                                        if (!sessionStore.write(session)) {
+                                            notice = "Вход не удалось сохранить. При следующем открытии может понадобиться пароль."
+                                        }
+                                        enterCabinet()
                                     }
                                 })
                                 TextButton(modifier = Modifier.align(Alignment.CenterHorizontally),

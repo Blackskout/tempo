@@ -44,8 +44,9 @@ class MainActivity : ComponentActivity() {
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
+        val sessionStore = AndroidSessionStore(applicationContext)
         setContent {
-            TempoApp(invitation, ::share, { photoPicker.launch("image/*") }, photo, { photo = null })
+            TempoApp(invitation, ::share, { photoPicker.launch("image/*") }, photo, { photo = null }, sessionStore)
         }
     }
 
