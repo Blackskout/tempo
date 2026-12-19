@@ -23,6 +23,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -45,6 +46,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import kotlin.io.encoding.Base64
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -70,6 +72,7 @@ internal fun TempoApp(
     var notice by remember { mutableStateOf<String?>(null) }
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var passwordVisible by remember { mutableStateOf(false) }
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var joining by remember { mutableStateOf(false) }
@@ -91,6 +94,7 @@ internal fun TempoApp(
         photoConsumed()
         login = ""
         password = ""
+        passwordVisible = false
         name = ""
     }
 
@@ -134,6 +138,7 @@ internal fun TempoApp(
     LaunchedEffect(incomingInvite) {
         inviteCode(incomingInvite.orEmpty())?.let {
             joining = true
+            passwordVisible = false
             code = it
         }
     }
@@ -205,9 +210,14 @@ internal fun TempoApp(
                                 OutlinedTextField(
                                     password, { password = it }, Modifier.fillMaxWidth(), enabled = !busy,
                                     label = { Text("Пароль") }, singleLine = true,
-                                    visualTransformation = PasswordVisualTransformation(),
+                                    visualTransformation = if (passwordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                                     shape = RoundedCornerShape(12.dp),
+                                    trailingIcon = {
+                                        IconButton(onClick = { passwordVisible = !passwordVisible }, enabled = !busy) {
+                                            PasswordVisibilityIcon(passwordVisible)
+                                        }
+                                    },
                                 )
                                 PrimaryAction(if (joining) "Принять приглашение" else "Войти",
                                     enabled = !busy && login.isNotBlank() && password.isNotBlank(), onClick = {
@@ -217,6 +227,7 @@ internal fun TempoApp(
                                     } else run {
                                         api.authenticate(login.trim(), password, name, token)
                                         password = ""
+                                        passwordVisible = false
                                         refresh()
                                         tab = if (state?.u?.coach == null) TempoTab.Clients else TempoTab.Program
                                         joining = false
@@ -224,7 +235,11 @@ internal fun TempoApp(
                                     }
                                 })
                                 TextButton(modifier = Modifier.align(Alignment.CenterHorizontally),
-                                    enabled = !busy, onClick = { joining = !joining; error = null }) {
+                                    enabled = !busy, onClick = {
+                                        joining = !joining
+                                        passwordVisible = false
+                                        error = null
+                                    }) {
                                     Text(if (joining) "У меня уже есть аккаунт" else "У меня есть приглашение")
                                 }
                             }

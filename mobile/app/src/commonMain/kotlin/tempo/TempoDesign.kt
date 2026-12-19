@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.ExperimentalTextApi
 import androidx.compose.ui.text.font.FontFamily
@@ -149,6 +150,29 @@ internal fun StatusMessage(value: String, error: Boolean = false) {
         shape = RoundedCornerShape(12.dp),
     ) {
         Text(value, Modifier.padding(horizontal = 14.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+internal fun PasswordVisibilityIcon(visible: Boolean) {
+    val label = if (visible) "Скрыть пароль" else "Показать пароль"
+    val color = LocalContentColor.current
+    Canvas(Modifier.size(24.dp).semantics { contentDescription = label }) {
+        val unit = size.width / 24f
+        val stroke = Stroke(width = 1.65f * unit, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        val eye = Path().apply {
+            moveTo(2f * unit, 12f * unit)
+            cubicTo(7f * unit, 4f * unit, 17f * unit, 4f * unit, 22f * unit, 12f * unit)
+            cubicTo(17f * unit, 20f * unit, 7f * unit, 20f * unit, 2f * unit, 12f * unit)
+            close()
+        }
+        drawPath(eye, color, style = stroke)
+        drawCircle(color, 2.5f * unit, style = stroke)
+        if (visible) {
+            val start = Offset(4f * unit, 4f * unit)
+            val end = Offset(20f * unit, 20f * unit)
+            drawLine(color, start, end, strokeWidth = stroke.width, cap = StrokeCap.Round)
+        }
     }
 }
 
