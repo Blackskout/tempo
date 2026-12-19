@@ -1,25 +1,26 @@
 package tempo
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
@@ -29,7 +30,6 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -41,7 +41,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import kotlin.io.encoding.Base64
 import androidx.compose.ui.text.input.KeyboardType
@@ -50,11 +49,6 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
-private val colors = lightColorScheme(
-    primary = Color(0xFF1F654C),
-    surface = Color(0xFFF9FAF6),
-    surfaceVariant = Color(0xFFE2EBE3),
-)
 private val nutrientLabels = listOf("Калории, ккал", "Белки, г", "Жиры, г", "Углеводы, г")
 
 @Composable
@@ -82,6 +76,7 @@ internal fun TempoApp(
     var selected by remember { mutableStateOf<Long?>(null) }
     var authoring by remember { mutableStateOf(false) }
     var invite by remember { mutableStateOf<Invite?>(null) }
+    var tab by remember { mutableStateOf(TempoTab.Program) }
 
     var photoTarget by remember { mutableStateOf<Pair<Long, String>?>(null) }
 
@@ -126,6 +121,16 @@ internal fun TempoApp(
         state = updated
     }
 
+    fun closeDetail() {
+        invite = null
+        authoring = false
+        selected = null
+        program = null
+        error = null
+        notice = null
+        state?.let { if (it.d != it.today) run { refresh() } }
+    }
+
     LaunchedEffect(incomingInvite) {
         inviteCode(incomingInvite.orEmpty())?.let {
             joining = true
@@ -137,22 +142,31 @@ internal fun TempoApp(
         if (photo != null && photoTarget == null) photoConsumed()
     }
 
-    MaterialTheme(colorScheme = colors) {
-        Surface(modifier = Modifier.fillMaxSize()) {
+    TempoTheme {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val current = state
+            val coach = current?.u?.coach == null
+            val detail = authoring || invite != null || selected != null
+            val reportRow = if (coach) null else current?.rows?.firstOrNull()
+            val draft = remember(reportRow?.id, current?.d, reportRow?.sent) { reportRow?.let(::ReportDraft) }
             val scroll = rememberScrollState()
-            LaunchedEffect(current?.u?.id, selected, authoring, invite) { scroll.scrollTo(0) }
+            LaunchedEffect(current?.u?.id, selected, authoring, invite, joining, tab) { scroll.scrollTo(0) }
             Column(
-                modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()
-                    .verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 16.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
+                Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
             ) {
-                Column(Modifier.widthIn(max = 590.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("ТЕМП", style = MaterialTheme.typography.headlineLarge, color = MaterialTheme.colorScheme.primary)
-                    if (current != null) {
-                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (current.u.coach == null) "Кабинет тренера" else "Кабинет клиента")
+                if (current != null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        if (detail) {
+                            TextButton(::closeDetail, enabled = !busy) {
+                                Text(if (tab == TempoTab.Queue) "‹  К отчётам" else "‹  К клиентам")
+                            }
+                            TempoBrand()
+                        } else {
+                            TempoBrand()
                             TextButton(enabled = !busy, onClick = {
                                 run {
                                     try { api.logout() } finally { clearSession() }
@@ -160,69 +174,78 @@ internal fun TempoApp(
                             }) { Text("Выйти") }
                         }
                     }
-                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                    notice?.let { Text(it, color = MaterialTheme.colorScheme.primary) }
-                    when {
-                        current == null -> {
-                            Heading(if (joining) "Вход по приглашению" else "Вход")
-                            if (joining) {
-                                Field("Код или ссылка приглашения", code, !busy) { code = it }
-                                Field("Имя", name, !busy) { name = it }
-                            }
-                            Field("Логин", login, !busy) { login = it }
-                            OutlinedTextField(
-                                password, { password = it }, Modifier.fillMaxWidth(), enabled = !busy,
-                                label = { Text("Пароль") }, singleLine = true,
-                                visualTransformation = PasswordVisualTransformation(),
-                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
-                            )
-                            Button(enabled = !busy && login.isNotBlank() && password.isNotBlank(), onClick = {
-                                val token = if (joining) inviteCode(code) else ""
-                                if (token == null) {
-                                    error = "Вставь код или ссылку из приглашения."
-                                } else run {
-                                    api.authenticate(login.trim(), password, name, token)
-                                    password = ""
-                                    refresh()
-                                    joining = false
-                                    code = ""
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                }
+                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 20.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Column(
+                        Modifier.widthIn(max = if (current == null) 420.dp else 590.dp).fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(14.dp),
+                    ) {
+                        error?.let { StatusMessage(it, error = true) }
+                        notice?.let { StatusMessage(it) }
+                        when {
+                            current == null -> {
+                                Spacer(Modifier.height(20.dp))
+                                TempoBrand()
+                                Spacer(Modifier.height(18.dp))
+                                PageTitle(
+                                    if (joining) "Вход по приглашению" else "Войти в ТЕМП",
+                                    if (joining) "Вставь код или ссылку, которую прислал тренер." else null,
+                                    prominent = true,
+                                )
+                                if (joining) {
+                                    Field("Код или ссылка приглашения", code, !busy) { code = it }
+                                    Field("Имя", name, !busy) { name = it }
                                 }
-                            }) { Text(if (joining) "Принять приглашение" else "Войти") }
-                            TextButton(enabled = !busy, onClick = { joining = !joining; error = null }) {
-                                Text(if (joining) "У меня уже есть аккаунт" else "У меня есть приглашение")
-                            }
-                        }
-                        current.u.coach != null -> {
-                            Heading("Программа")
-                            TextButton(enabled = !busy, onClick = { run { refresh() } }) { Text("Обновить") }
-                            val lessons = program?.sessions.orEmpty()
-                            if (lessons.isEmpty()) Text("Тренер пока не назначил занятий.")
-                            lessons.forEach { lesson ->
-                                Block {
-                                    Text(lesson.date)
-                                    Heading(lesson.title)
-                                    if (lesson.date == current.d && current.rows.size == 1) {
-                                        val row = current.rows.single()
-                                        lesson.ex.forEachIndexed { index, exercise ->
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Checkbox(index in row.done, {
-                                                    run {
-                                                        api.save(Save("tick", row.id, current.d, row.rev, i = index))
-                                                        refresh()
-                                                    }
-                                                }, enabled = !busy)
-                                                Text(exercise)
-                                            }
-                                        }
-                                    } else lesson.ex.forEach { Text(it) }
+                                Field("Логин", login, !busy) { login = it }
+                                OutlinedTextField(
+                                    password, { password = it }, Modifier.fillMaxWidth(), enabled = !busy,
+                                    label = { Text("Пароль") }, singleLine = true,
+                                    visualTransformation = PasswordVisualTransformation(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                                    shape = RoundedCornerShape(12.dp),
+                                )
+                                PrimaryAction(if (joining) "Принять приглашение" else "Войти",
+                                    enabled = !busy && login.isNotBlank() && password.isNotBlank(), onClick = {
+                                    val token = if (joining) inviteCode(code) else ""
+                                    if (token == null) {
+                                        error = "Вставь код или ссылку из приглашения."
+                                    } else run {
+                                        api.authenticate(login.trim(), password, name, token)
+                                        password = ""
+                                        refresh()
+                                        tab = if (state?.u?.coach == null) TempoTab.Clients else TempoTab.Program
+                                        joining = false
+                                        code = ""
+                                    }
+                                })
+                                TextButton(modifier = Modifier.align(Alignment.CenterHorizontally),
+                                    enabled = !busy, onClick = { joining = !joining; error = null }) {
+                                    Text(if (joining) "У меня уже есть аккаунт" else "У меня есть приглашение")
                                 }
                             }
-                            current.rows.firstOrNull()?.let { row ->
-                                key(row.id, current.d, row.sent) {
+                            !coach && tab == TempoTab.Program -> {
+                                SectionTitle("Программа", "Кабинет клиента", busy) { run { refresh() } }
+                                ClientProgram(program?.sessions.orEmpty(), current, busy) { row, index ->
+                                    run {
+                                        api.save(Save("tick", row.id, current.d, row.rev, i = index))
+                                        refresh()
+                                    }
+                                }
+                            }
+                            !coach -> {
+                                SectionTitle("Отчёт за день", formatDate(current.d), busy) { run { refresh() } }
+                                if (reportRow == null || draft == null) {
+                                    Panel { MutedText("Отчёт появится здесь, когда тренер назначит программу.") }
+                                } else {
+                                    val row = reportRow
                                     val reportKey = row.id to current.d
                                     ReportForm(
-                                        row, busy, api,
+                                        row, draft, busy, api,
                                         pickPhoto = { photoTarget = reportKey; pickPhoto() },
                                         photo = photo.takeIf { photoTarget == reportKey },
                                         photoConsumed = { photoTarget = null; photoConsumed() },
@@ -235,91 +258,162 @@ internal fun TempoApp(
                                     }
                                 }
                             }
-                        }
-                        invite != null -> {
-                            val token = inviteCode(invite?.url.orEmpty())
-                            Heading("Приглашение готово")
-                            Text("Отправь его клиенту. Код одноразовый и действует до 30 минут.")
-                            if (token != null) {
-                                Button(onClick = { share("ТЕМП — приглашение\ntempo://invite/$token\nКод для ввода в ТЕМП:\n$token") }) {
-                                    Text("Поделиться приглашением")
+                            invite != null -> {
+                                val token = inviteCode(invite?.url.orEmpty())
+                                PageTitle("Приглашение готово", "Отправь его клиенту. Код одноразовый и действует до 30 минут.")
+                                if (token != null) {
+                                    Panel(highlighted = true) {
+                                        MutedText("Код приглашения")
+                                        SelectionContainer { Text(token, style = MaterialTheme.typography.titleMedium) }
+                                    }
+                                    PrimaryAction("Поделиться приглашением", true) {
+                                        share("ТЕМП — приглашение\ntempo://invite/$token\nКод для ввода в ТЕМП:\n$token")
+                                    }
                                 }
-                                SelectionContainer { Text(token) }
                             }
-                            OutlinedButton(onClick = { invite = null; authoring = false }) { Text("К клиентам") }
-                        }
-                        authoring -> {
-                            Heading("Новая программа")
-                            Text("Укажи даты занятий и упражнения. Готовую программу получит клиент по приглашению.")
-                            ProgramForm(current.today, emptyList(), busy, "Создать приглашение") { lessons, _ ->
-                                run { invite = api.invite(lessons) }
+                            authoring -> {
+                                PageTitle("Новая программа", "Клиент получит занятия по приглашению.")
+                                ProgramForm(current.today, emptyList(), busy, "Создать приглашение") { lessons, _ ->
+                                    run { invite = api.invite(lessons) }
+                                }
                             }
-                            TextButton(enabled = !busy, onClick = { authoring = false; error = null }) { Text("Назад") }
-                        }
-                        selected != null -> {
-                            val row = current.rows.firstOrNull { it.id == selected }
-                            TextButton(enabled = !busy, onClick = {
-                                selected = null
-                                program = null
-                                if (current.d != current.today) run { refresh() }
-                            }) { Text("К клиентам") }
-                            if (row != null) {
-                                Heading(row.name)
-                                Text(current.d)
-                                if (row.sent > 0) {
-                                    key(row.id, current.d, row.sent, row.reply) {
-                                        ReviewForm(row, busy, api) { reply ->
-                                            run {
-                                                api.save(Save("reply", row.id, current.d, row.rev, reply = reply))
-                                                notice = "Ответ отправлен."
-                                                refresh(current.d)
+                            selected != null -> {
+                                val row = current.rows.firstOrNull { it.id == selected }
+                                if (row != null) {
+                                    PageTitle(row.name, formatDate(current.d))
+                                    if (row.sent > 0) {
+                                        key(row.id, current.d, row.sent, row.reply) {
+                                            ReviewForm(row, busy, api) { reply ->
+                                                run {
+                                                    api.save(Save("reply", row.id, current.d, row.rev, reply = reply))
+                                                    notice = "Ответ отправлен."
+                                                    refresh(current.d)
+                                                }
+                                            }
+                                        }
+                                    } else Panel { MutedText("За этот день отчёта пока нет.") }
+                                    OutlinedButton(modifier = Modifier.fillMaxWidth(),
+                                        enabled = !busy, onClick = { run { program = api.program(row.id) } }) {
+                                        Text(if (program == null) "Открыть программу клиента" else "Загрузить программу заново")
+                                    }
+                                    program?.let { currentProgram ->
+                                        key(row.id, currentProgram.stamp) {
+                                            ProgramForm(current.today, currentProgram.sessions, busy, "Сохранить программу", true) { lessons, confirm ->
+                                                run {
+                                                    api.updateProgram(row.id, lessons, currentProgram.stamp, confirm)
+                                                    program = api.program(row.id)
+                                                    refresh(current.d)
+                                                    notice = "Программа сохранена."
+                                                }
                                             }
                                         }
                                     }
-                                } else Text("За этот день отчёта пока нет.")
-                                TextButton(enabled = !busy, onClick = { run { program = api.program(row.id) } }) {
-                                    Text(if (program == null) "Открыть программу клиента" else "Загрузить программу заново")
-                                }
-                                program?.let { currentProgram ->
-                                    key(row.id, currentProgram.stamp) {
-                                        ProgramForm(current.today, currentProgram.sessions, busy, "Сохранить программу", true) { lessons, confirm ->
-                                            run {
-                                                api.updateProgram(row.id, lessons, currentProgram.stamp, confirm)
-                                                program = api.program(row.id)
-                                                refresh(current.d)
-                                                notice = "Программа сохранена."
-                                            }
-                                        }
+                                } else Text("Клиент недоступен. Вернись к списку.")
+                            }
+                            tab == TempoTab.Queue -> {
+                                SectionTitle("Отчёты", "На проверке · ${current.queue.size}", busy) { run { refresh() } }
+                                if (current.queue.isEmpty()) Panel { MutedText("Новых отчётов пока нет.") }
+                                current.queue.forEach { item ->
+                                    ListEntry(item.name, formatDate(item.day), !busy) {
+                                        run { refresh(item.day); program = null; selected = item.id }
                                     }
                                 }
-                            } else Text("Клиент недоступен. Вернись к списку.")
+                            }
+                            else -> {
+                                SectionTitle("Клиенты", "Кабинет тренера", busy) { run { refresh() } }
+                                PrimaryAction("Программа для нового клиента", !busy) { authoring = true; error = null }
+                                if (current.rows.isEmpty()) Panel { MutedText("Клиенты появятся после принятия приглашения.") }
+                                current.rows.forEach { row ->
+                                    ListEntry(row.name, null, !busy) {
+                                        run { refresh(); program = null; selected = row.id }
+                                    }
+                                }
+                            }
                         }
-                        else -> {
-                            Button(enabled = !busy, onClick = { authoring = true; error = null }) {
-                                Text("Программа для нового клиента")
-                            }
-                            TextButton(enabled = !busy, onClick = { run { refresh() } }) { Text("Обновить") }
-                            Heading("Отчёты")
-                            if (current.queue.isEmpty()) Text("Новых отчётов нет.")
-                            current.queue.forEach { item ->
-                                OutlinedButton(enabled = !busy, onClick = {
-                                    run { refresh(item.day); program = null; selected = item.id }
-                                }) { Text("${item.name} · ${item.day}") }
-                            }
-                            HorizontalDivider()
-                            Heading("Клиенты")
-                            if (current.rows.isEmpty()) Text("Клиенты появятся после принятия приглашения.")
-                            current.rows.forEach { row ->
-                                OutlinedButton(enabled = !busy, onClick = {
-                                    run { refresh(); program = null; selected = row.id }
-                                }) { Text(row.name) }
-                            }
+                    }
+                }
+                if (current != null && !detail) {
+                    TempoNavigation(coach, tab, current.queue.size) {
+                        if (!busy && it != tab) {
+                            tab = it
+                            error = null
+                            notice = null
                         }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun SectionTitle(title: String, subtitle: String, busy: Boolean, refresh: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween) {
+        Column(Modifier.weight(1f)) { PageTitle(title, subtitle) }
+        TextButton(refresh, enabled = !busy) { Text("Обновить") }
+    }
+}
+
+@Composable
+private fun ListEntry(title: String, subtitle: String?, enabled: Boolean, open: () -> Unit) {
+    val palette = MaterialTheme.colorScheme
+    Surface(
+        open, Modifier.fillMaxWidth(), enabled, shape = RoundedCornerShape(14.dp),
+        color = palette.surfaceContainer, border = BorderStroke(1.dp, palette.outlineVariant),
+    ) {
+        Row(Modifier.heightIn(min = 60.dp).padding(horizontal = 16.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Heading(title)
+                subtitle?.let { MutedText(it) }
+            }
+            Text("›", style = MaterialTheme.typography.titleLarge, color = palette.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun ClientProgram(lessons: List<Lesson>, current: State, busy: Boolean, tick: (Record, Int) -> Unit) {
+    if (lessons.isEmpty()) {
+        Panel { MutedText("Тренер пока не назначил занятий.") }
+        return
+    }
+    val row = current.rows.singleOrNull()
+    lessons.sortedWith(compareBy<Lesson> { it.date != current.d }.thenBy { it.date }).forEach { lesson ->
+        val today = lesson.date == current.d
+        Panel(highlighted = today) {
+            val label = formatDate(lesson.date)
+            Text(if (today) "Сегодня · $label" else label,
+                style = MaterialTheme.typography.labelLarge,
+                color = if (today) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+            Heading(if (lesson.rest) "День отдыха" else lesson.title)
+            if (today && row != null && lesson.ex.isNotEmpty()) {
+                MutedText("Выполнено ${row.done.size} из ${lesson.ex.size}")
+                LinearProgressIndicator(
+                    progress = { row.done.size.toFloat().div(lesson.ex.size).coerceIn(0f, 1f) },
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                lesson.ex.forEachIndexed { index, exercise ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(index in row.done, { tick(row, index) }, enabled = !busy,
+                            modifier = Modifier.padding(end = 4.dp))
+                        Text(exercise, style = MaterialTheme.typography.bodyLarge)
+                    }
+                }
+            } else lesson.ex.forEach { Text(it, style = MaterialTheme.typography.bodyLarge) }
+        }
+    }
+}
+
+private val months = listOf("января", "февраля", "марта", "апреля", "мая", "июня",
+    "июля", "августа", "сентября", "октября", "ноября", "декабря")
+
+private fun formatDate(date: String): String {
+    val parts = date.split('-')
+    val month = parts.getOrNull(1)?.toIntOrNull()?.let { months.getOrNull(it - 1) } ?: return date
+    val day = parts.getOrNull(2)?.toIntOrNull() ?: return date
+    return "$day $month"
 }
 
 private data class LessonDraft(val date: String, val title: String, val exercises: String, val rest: Boolean = false, val required: Boolean = false)
@@ -344,8 +438,8 @@ private fun ProgramForm(
         error = null
     }
     drafts.forEachIndexed { index, draft ->
-        Block {
-            Text("Занятие ${index + 1}")
+        Panel {
+            Heading("Занятие ${index + 1}")
             Field("Дата · ГГГГ-ММ-ДД", draft.date, !busy) { value -> change(index) { it.copy(date = value) } }
             if (draft.rest) {
                 Text("День отдыха")
@@ -362,15 +456,16 @@ private fun ProgramForm(
             }
         }
     }
-    OutlinedButton(enabled = !busy && drafts.size < 60, onClick = { drafts = drafts + LessonDraft("", "", "") }) {
+    OutlinedButton(modifier = Modifier.fillMaxWidth(),
+        enabled = !busy && drafts.size < 60, onClick = { drafts = drafts + LessonDraft("", "", "") }) {
         Text("Добавить занятие")
     }
     if (editing) Row(verticalAlignment = Alignment.CenterVertically) {
         Checkbox(confirm, { confirm = it }, enabled = !busy)
         Text("Подтверждаю правки в уже начатых занятиях")
     }
-    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-    Button(enabled = !busy, onClick = {
+    error?.let { StatusMessage(it, error = true) }
+    PrimaryAction(button, enabled = !busy) {
         val lessons = drafts.map { draft ->
             Lesson(draft.date.trim(), draft.title.trim(), draft.exercises.lines().map(String::trim)
                 .filter(String::isNotEmpty), draft.rest, draft.required)
@@ -383,12 +478,20 @@ private fun ProgramForm(
             else -> null
         }
         if (error == null) save(lessons, confirm)
-    }) { Text(button) }
+    }
+}
+
+private class ReportDraft(row: Record) {
+    var fields by mutableStateOf(List(4) { row.values?.getOrNull(it)?.toString()?.removeSuffix(".0") ?: "" })
+    var note by mutableStateOf(row.note)
+    var photos by mutableStateOf(row.images)
+    var error by mutableStateOf<String?>(null)
 }
 
 @Composable
 private fun ReportForm(
     row: Record,
+    draft: ReportDraft,
     busy: Boolean,
     api: TempoApi,
     pickPhoto: () -> Unit,
@@ -396,61 +499,85 @@ private fun ReportForm(
     photoConsumed: () -> Unit,
     send: (List<Double?>, String, List<String>) -> Unit,
 ) {
-    var fields by remember { mutableStateOf(List(4) { row.values?.getOrNull(it)?.toString()?.removeSuffix(".0") ?: "" }) }
-    var note by remember { mutableStateOf(row.note) }
-    var photos by remember { mutableStateOf(row.images) }
-    var error by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(photo) {
         if (photo != null) {
-            error = photo.error
-            if (photo.jpeg != null && photos.size < 4) photos = photos + photo.jpeg
+            draft.error = photo.error
+            if (photo.jpeg != null && draft.photos.size < 4) draft.photos = draft.photos + photo.jpeg
             photoConsumed()
         }
     }
-    Block {
-        Heading("Отчёт за день")
-        if (row.sent > 0) Text("Отчёт отправлен")
-        if (row.reply.isNotBlank()) Text("Ответ тренера\n${row.reply}")
-        photos.forEachIndexed { index, source ->
+    if (row.reply.isNotBlank()) Panel(highlighted = true) {
+        Heading("Ответ тренера")
+        Text(row.reply, style = MaterialTheme.typography.bodyLarge)
+    } else if (row.sent > 0) StatusMessage("Отчёт отправлен.")
+    Panel {
+        Heading("Снимки питания")
+        if (draft.photos.isEmpty()) MutedText("Можно приложить до четырёх снимков дневника питания.")
+        draft.photos.forEachIndexed { index, source ->
             key(index, source) {
                 ReportPhoto(source, api)
-                TextButton(enabled = !busy, onClick = { photos = photos.filterIndexed { i, _ -> i != index } }) {
+                TextButton(enabled = !busy, onClick = { draft.photos = draft.photos.filterIndexed { i, _ -> i != index } }) {
                     Text("Убрать снимок ${index + 1}")
                 }
             }
         }
-        if (photos.size < 4) OutlinedButton(enabled = !busy, onClick = pickPhoto) { Text("Добавить снимок") }
-        nutrientLabels.forEachIndexed { index, label ->
-            OutlinedTextField(
-                fields[index], { value -> fields = fields.mapIndexed { i, field -> if (i == index) value else field } },
-                Modifier.fillMaxWidth(), enabled = !busy, singleLine = true, label = { Text(label) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-            )
+        if (draft.photos.size < 4) OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = pickPhoto) {
+            Text("Добавить снимок")
         }
-        Field("Комментарий", note, !busy, multiline = true) { note = it }
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(enabled = !busy, onClick = {
-            val numbers = fields.map { it.trim().replace(',', '.').toDoubleOrNull() }
-            val valid = numbers.withIndex().all { (i, n) ->
-                n?.let { it in 0.0..99999.0 } ?: (photos.isNotEmpty() && fields[i].isBlank())
+    }
+    Panel {
+        Heading("Калории и БЖУ")
+        MutedText("Если приложил снимок, поля можно оставить пустыми.")
+        for (start in listOf(0, 2)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                for (index in start..start + 1) {
+                    OutlinedTextField(
+                        draft.fields[index],
+                        { value -> draft.fields = draft.fields.mapIndexed { i, field -> if (i == index) value else field } },
+                        Modifier.weight(1f), enabled = !busy, singleLine = true,
+                        label = { Text(nutrientLabels[index]) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                }
             }
-            if (valid) { error = null; send(numbers, note, photos) }
-            else error = "Проверь значения КБЖУ."
-        }) { Text(if (row.sent > 0) "Отправить исправление" else "Отправить отчёт") }
+        }
+    }
+    Field("Комментарий тренеру", draft.note, !busy, multiline = true) { draft.note = it }
+    draft.error?.let { StatusMessage(it, error = true) }
+    PrimaryAction(if (row.sent > 0) "Отправить исправление" else "Отправить отчёт", enabled = !busy) {
+        val numbers = draft.fields.map { it.trim().replace(',', '.').toDoubleOrNull() }
+        val valid = numbers.withIndex().all { (i, n) ->
+            n?.let { it in 0.0..99999.0 } ?: (draft.photos.isNotEmpty() && draft.fields[i].isBlank())
+        }
+        if (valid) {
+            draft.error = null
+            send(numbers, draft.note, draft.photos)
+        } else draft.error = "Проверь значения КБЖУ."
     }
 }
 
 @Composable
 private fun ReviewForm(row: Record, busy: Boolean, api: TempoApi, send: (String) -> Unit) {
     var reply by remember { mutableStateOf(row.reply) }
-    Block {
+    Panel {
         Heading("Отчёт клиента")
-        nutrientLabels.forEachIndexed { i, label -> Text("$label · ${row.values?.getOrNull(i) ?: "—"}") }
+        for (start in listOf(0, 2)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                for (index in start..start + 1) {
+                    Column(Modifier.weight(1f)) {
+                        MutedText(nutrientLabels[index])
+                        Text(row.values?.getOrNull(index)?.toString()?.removeSuffix(".0") ?: "—",
+                            style = MaterialTheme.typography.titleLarge)
+                    }
+                }
+            }
+        }
         if (row.note.isNotBlank()) Text(row.note)
         row.images.forEach { source -> key(source) { ReportPhoto(source, api) } }
-        Field("Ответ клиенту", reply, !busy, multiline = true) { reply = it }
-        Button(enabled = !busy && reply.isNotBlank(), onClick = { send(reply) }) { Text("Отправить ответ") }
     }
+    Field("Ответ клиенту", reply, !busy, multiline = true) { reply = it }
+    PrimaryAction("Отправить ответ", !busy && reply.isNotBlank()) { send(reply) }
 }
 
 internal data class PhotoImport(val jpeg: String? = null, val error: String? = null)
@@ -483,17 +610,10 @@ private fun ReportPhoto(source: String, api: TempoApi) {
 @Composable
 private fun Field(label: String, value: String, enabled: Boolean, multiline: Boolean = false, onChange: (String) -> Unit) {
     OutlinedTextField(value, onChange, Modifier.fillMaxWidth(), enabled = enabled, label = { Text(label) },
-        singleLine = !multiline, minLines = if (multiline) 2 else 1)
+        singleLine = !multiline, minLines = if (multiline) 2 else 1, shape = RoundedCornerShape(12.dp))
 }
 
 @Composable
 private fun Heading(title: String) {
     Text(title, style = MaterialTheme.typography.titleLarge)
-}
-
-@Composable
-private fun Block(content: @Composable () -> Unit) {
-    Card(Modifier.fillMaxWidth(), colors = CardDefaults.cardColors(containerColor = Color.White)) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { content() }
-    }
 }

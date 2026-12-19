@@ -14,6 +14,7 @@ struct TempoMobileApp: App {
         WindowGroup {
             TempoContent(host: host)
                 .ignoresSafeArea(.container)
+                .preferredColorScheme(.dark)
                 .onAppear { host.setPhotoPicker { showPhotos = true } }
                 .onOpenURL { host.openInvite(url: $0.absoluteString) }
                 .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .images)

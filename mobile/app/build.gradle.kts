@@ -19,6 +19,7 @@ kotlin {
         commonMain.dependencies {
             implementation(compose.foundation)
             implementation(compose.material3)
+            implementation(compose.components.resources)
             implementation("io.ktor:ktor-client-core:3.3.2")
             implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.9.0")
         }
@@ -30,6 +31,8 @@ kotlin {
         iosMain.dependencies { implementation("io.ktor:ktor-client-darwin:3.3.2") }
     }
 }
+
+compose.resources { packageOfResClass = "tempo.resources" }
 
 android {
     namespace = "ru.tempo.pilot"
