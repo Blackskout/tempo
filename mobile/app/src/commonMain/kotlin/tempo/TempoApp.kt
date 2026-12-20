@@ -175,6 +175,11 @@ internal fun TempoApp(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiFailure) {
+                if (e.code == "invite_unavailable") {
+                    confirmedInvite = null
+                    pendingEntry = null
+                    code = ""
+                }
                 if (e.status == 401) {
                     error = e.message
                     forgetSession()

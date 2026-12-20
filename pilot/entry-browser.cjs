@@ -2,6 +2,38 @@
 const {chromium}=require('playwright')
 const assert=require('node:assert/strict')
 const {fixture}=require('./entry-fixture.cjs')
+
+async function checkMobileInvitation(page, url) {
+ const {origin,hash}=new URL(url)
+ const responses=[]
+ page.on('response',response=>responses.push(response.url()))
+ await page.goto(url)
+ await page.waitForSelector('#open-app:visible')
+ assert.equal(await page.getAttribute('#open-app','href'),`tempo://invite/?origin=${origin}${hash}`)
+ assert.equal(await page.inputValue('#link'),url)
+ assert.match(await page.innerText('#invite'),/Попроси у тренера ссылку на актуальную сборку/)
+ assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth))
+
+ await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{
+  configurable:true,
+  value:{async writeText(text){window.copiedInvitation=text}},
+ }))
+ await page.click('#copy')
+ assert.equal(await page.evaluate(()=>window.copiedInvitation),url)
+ assert.equal(await page.innerText('#status'),'Ссылка скопирована.')
+ await page.evaluate(()=>Object.defineProperty(navigator,'clipboard',{value:undefined}))
+ await page.click('#copy')
+ assert.equal(await page.innerText('#status'),'Скопируй выделенную ссылку.')
+ assert.equal(await page.locator('#link').evaluate(field=>field.selectionStart===0&&field.selectionEnd===field.value.length),true)
+
+ assert.ok(responses.includes(origin+'/join'))
+ assert.ok(responses.every(responseUrl=>!responseUrl.includes(hash.slice(1))))
+ await page.goto(origin+'/join#invalid')
+ await page.waitForSelector('#invite',{state:'hidden'})
+ assert.equal(await page.getAttribute('#open-app','href'),null)
+ assert.match(await page.innerText('#status'),/Ссылка неполная/)
+}
+
 async function run(){
  const f=await fixture()
  let browser
@@ -24,6 +56,17 @@ async function run(){
   const code=await coach.locator('#backupCode').innerText()
   assert.match(code,/^[a-f0-9]{32}$/)
   await coach.click('dialog [data-act=close]')
+  const {url:mobileUrl}=await coach.evaluate(async()=>{
+   const response=await fetch('/invite',{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({mobile:true}),
+   })
+   return response.json()
+  })
+  const invitation=await browser.newPage({viewport:{width:360,height:810}})
+  invitation.setDefaultTimeout(6000)
+  invitation.on('pageerror',e=>errors.push(e.message))
+  await checkMobileInvitation(invitation,mobileUrl)
+  await invitation.close()
   await coach.click('[data-act=invite]')
   const url=await coach.locator('#link').inputValue()
   f.yandex.subject='202'
@@ -48,7 +91,7 @@ async function run(){
   await coach.reload()
   await coach.waitForSelector('#entry')
   assert.deepEqual(errors,[])
-  console.log('PASS Yandex-only coach, invite, mobile signup, persistent session, recovery and logout (stub provider)')
+  console.log('PASS Yandex-only invitations, mobile invitation handoff, signup, persistent session, recovery and logout (stub provider)')
  }finally{await browser?.close();f.close()}
 }
 run().catch(e=>{console.error(e);process.exitCode=1})

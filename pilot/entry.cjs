@@ -3,6 +3,8 @@ const express=require('express')
 const path=require('node:path')
 const {rateLimit}=require('express-rate-limit')
 const {hash,token,fail,text,transaction}=require('./common.cjs')
+const unavailableInvite='Приглашение истекло или уже использовано. Попроси новое у тренера.'
+const inviteUnavailableCode='invite_unavailable'
 
 function checkReady(db) {
   const hasLinks=db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='identities'").get()
@@ -44,7 +46,7 @@ function entry(app,{db,origin,cookie,issueSession,services,currentSid,enrollClie
   app.use('/entry',available,rateLimit({windowMs:60000,limit:30,validate:false}),express.json({limit:'3kb'}))
   app.post('/entry/preview',(req,res)=>{
     const coach=invite(hash(text(req.body?.code,64)))
-    if(!coach)fail('Приглашение истекло или уже использовано. Попроси новое у тренера.')
+    if(!coach)fail(unavailableInvite,400,inviteUnavailableCode)
     res.json({coach:coach.name})
   })
   function prepare(req,modes){
@@ -62,7 +64,7 @@ function entry(app,{db,origin,cookie,issueSession,services,currentSid,enrollClie
       flow.key=hash(text(req.body.code,64))
       flow.name=text(req.body.name,36)
       if(!flow.name)fail('Укажи имя')
-      if(!invite(flow.key))fail('Приглашение истекло или уже использовано')
+      if(!invite(flow.key))fail(unavailableInvite,400,inviteUnavailableCode)
     }
     if(mode==='recover'){
       flow.digest=hash(text(req.body.code,64).toLowerCase())
@@ -118,8 +120,9 @@ function entry(app,{db,origin,cookie,issueSession,services,currentSid,enrollClie
     })
     mobile.delete(key)
     if(uid)return res.json({})
+    if(status==='expired'&&flow.mode==='join')fail(unavailableInvite,409,inviteUnavailableCode)
     const message={
-      expired:'Приглашение истекло или уже использовано. Попроси новое у тренера.',
+      expired:unavailableInvite,
       unknown:'Этот Яндекс ID ещё не подключён к ТЕМПу. Войди с другим аккаунтом или открой приглашение.',
       conflict:'Этот Яндекс ID уже связан с профилем ТЕМП. Войди в него отдельно.',
     }[status]||'Вход не завершён. Начни заново.'

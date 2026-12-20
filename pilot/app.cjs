@@ -94,6 +94,9 @@ app.use('/lang',express.static(path.join(__dirname,'node_modules/@tesseract.js-d
 if(demoMode)require('./demo.cjs').demo(app,{db,store,customerURL})
 else require('./accounts.cjs').accounts(app,{db,store,origin,local,customerURL,services,cookie:expiresAt||port===18432?'tempo_'+port:'tempo'})
 require('./routes.cjs').routes(app,{db,store})
-app.use((err,req,res,next)=>res.status(err.codeStatus||err.status||500).json({error:err.codeStatus?err.message:'Не удалось выполнить запрос'}))
+app.use((err,req,res,next)=>res.status(err.codeStatus||err.status||500).json({
+ error:err.codeStatus?err.message:'Не удалось выполнить запрос',
+ code:err.failureCode,
+}))
 app.listen(port,'127.0.0.1')
 if(lan)app.listen(port,lan)

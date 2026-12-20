@@ -131,7 +131,10 @@ test('Mobile login can be denied safely and an expired invitation stays unusable
  const browserJoin=await send(join.url,null,'',303)
  await send(browserJoin.to,null,browserJoin.cookie,303)
  db.exec('UPDATE invites SET expires=0')
- await send('/entry/mobile/claim',{key:join.key},'',409)
+ const expired={error:'Приглашение истекло или уже использовано. Попроси новое у тренера.',code:'invite_unavailable'}
+ assert.deepEqual((await send('/entry/preview',{code},'',400)).json,expired)
+ assert.deepEqual((await send('/entry/mobile/start',{mode:'join',code,name:'Ира'},'',400)).json,expired)
+ assert.deepEqual((await send('/entry/mobile/claim',{key:join.key},'',409)).json,expired)
  assert.equal(db.prepare('SELECT count(*) AS n FROM users').get().n,1)
  const retry=(await send('/entry/mobile/start',{mode:'login'})).json
  yandex.subject='101'
