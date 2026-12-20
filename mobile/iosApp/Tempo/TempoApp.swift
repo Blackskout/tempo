@@ -17,7 +17,8 @@ struct TempoMobileApp: App {
     var body: some Scene {
         WindowGroup {
             TempoContent(host: host)
-                .ignoresSafeArea(.container)
+                // Compose applies system and keyboard insets inside the hosted view.
+                .ignoresSafeArea(.all)
                 .preferredColorScheme(.dark)
                 .onAppear { host.setPhotoPicker { showPhotos = true } }
                 .onOpenURL { host.openInvite(url: $0.absoluteString) }
