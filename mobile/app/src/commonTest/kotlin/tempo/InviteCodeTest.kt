@@ -12,6 +12,7 @@ class InviteCodeTest {
         val token = "a".repeat(64)
         assertEquals(token, inviteCode(" $token "))
         assertEquals(token, inviteCode("tempo://invite/$token"))
+        assertEquals(token, inviteCode("tempo://invite/?origin=$pilotOrigin#$token"))
         assertEquals(token, inviteCode("$pilotOrigin/#$token"))
     }
 
@@ -28,7 +29,11 @@ class InviteCodeTest {
         val origin = configuredOrigin("https://tempo.example")
         val token = "c".repeat(64)
         assertEquals(token, inviteCode("$origin/join#$token", origin))
+        assertEquals(token, inviteCode("tempo://invite/?origin=$origin#$token", origin))
         assertNull(inviteCode("https://tempo.example.invalid/join#$token", origin))
+        assertNull(inviteCode("tempo://invite/?origin=https://tempo.example.invalid#$token", origin))
+        assertNull(inviteCode("tempo://invite/?origin=$origin&extra=value#$token", origin))
+        assertNull(inviteCode("tempo://invite/?origin=$origin#$token/", origin))
         assertNull(inviteCode("tempo://invite/$token", origin))
         assertEquals(pilotOrigin, configuredOrigin("http://tempo.example"))
     }

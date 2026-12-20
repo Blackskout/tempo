@@ -60,7 +60,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val nutrientLabels = listOf("Калории, ккал", "Белки, г", "Жиры, г", "Углеводы, г")
@@ -88,8 +92,11 @@ internal fun TempoApp(
     var program by remember { mutableStateOf<Program?>(null) }
     var busy by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
+    var cabinetVisible by remember { mutableStateOf(false) }
+    var refreshPending by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var refreshError by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -110,6 +117,22 @@ internal fun TempoApp(
 
     var photoTarget by remember { mutableStateOf<Pair<Long, String>?>(null) }
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> {
+                    cabinetVisible = true
+                    if (state != null) refreshPending = true
+                }
+                Lifecycle.Event.ON_STOP -> cabinetVisible = false
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
     fun clearSession() {
         api = TempoApi(serverOrigin)
         state = null
@@ -119,6 +142,8 @@ internal fun TempoApp(
         authoring = false
         invite = null
         photoTarget = null
+        refreshPending = false
+        refreshError = null
         photoConsumed()
         login = ""
         password = ""
@@ -135,24 +160,35 @@ internal fun TempoApp(
         }
     }
 
-    fun run(action: suspend () -> Unit) {
+    fun run(automaticRefresh: Boolean = false, action: suspend () -> Unit) {
         if (busy) return
         busy = true
-        error = null
-        notice = null
+        if (!automaticRefresh) {
+            error = null
+            notice = null
+            refreshError = null
+        }
         scope.launch {
             try {
                 action()
+                if (automaticRefresh) refreshError = null
             } catch (e: CancellationException) {
                 throw e
             } catch (e: ApiFailure) {
-                error = e.message
+                if (e.code == "invite_unavailable") {
+                    confirmedInvite = null
+                    pendingEntry = null
+                    code = ""
+                }
                 if (e.status == 401) {
+                    error = e.message
                     forgetSession()
                     clearSession()
-                }
+                } else if (automaticRefresh) refreshError = e.message
+                else error = e.message
             } catch (_: Exception) {
-                error = "Не удалось связаться с сервером ТЕМП. Проверь подключение и повтори."
+                val message = "Не удалось связаться с сервером ТЕМП. Проверь подключение и повтори."
+                if (automaticRefresh) refreshError = message else error = message
             } finally {
                 busy = false
             }
@@ -350,6 +386,31 @@ internal fun TempoApp(
             }
             val scroll = rememberScrollState()
             val refreshAvailable = current != null && !authoring && invite == null
+            suspend fun reloadCabinet() {
+                val previous = state ?: return
+                val client = selected
+                flushReportDraft()
+                refresh(previous.d.takeIf { client != null || draft?.storageError == true })
+                pastReport?.let { pastReport = api.state(it.d) }
+                if (client != null && program != null && state?.rows?.any { it.id == client } == true) {
+                    val latest = api.program(client)
+                    program = latest
+                    if (programDraft?.awaitingRefresh == true) programDraft.accept(latest)
+                }
+                listRetry++
+            }
+            // Leave editors and open coach replies undisturbed. Reuse the pending refresh on return to the cabinet.
+            val canAutoRefresh = cabinetVisible && refreshAvailable && !detail && !busy
+            LaunchedEffect(refreshPending, canAutoRefresh) {
+                if (refreshPending && canAutoRefresh) {
+                    // A foreground event and opening Reports can arrive together.
+                    delay(120)
+                    if (refreshPending && !busy && cabinetVisible && state != null && !authoring && selected == null && invite == null) {
+                        refreshPending = false
+                        run(automaticRefresh = true) { reloadCabinet() }
+                    }
+                }
+            }
             LaunchedEffect(current?.u?.id, current?.d, selected, authoring, invite, joining, tab, pastReport?.d) {
                 scroll.scrollTo(0)
             }
@@ -396,18 +457,10 @@ internal fun TempoApp(
                     onRefresh = {
                         if (current != null) {
                             run {
+                                refreshPending = false
                                 refreshing = true
                                 try {
-                                    val client = selected
-                                    flushReportDraft()
-                                    refresh(current.d.takeIf { client != null || draft?.storageError == true })
-                                    pastReport?.let { pastReport = api.state(it.d) }
-                                    if (client != null && program != null && state?.rows?.any { it.id == client } == true) {
-                                        val latest = api.program(client)
-                                        program = latest
-                                        if (programDraft?.awaitingRefresh == true) programDraft.accept(latest)
-                                    }
-                                    listRetry++
+                                    reloadCabinet()
                                 } finally {
                                     refreshing = false
                                 }
@@ -419,7 +472,7 @@ internal fun TempoApp(
                         Modifier.widthIn(max = if (current == null) 420.dp else 590.dp).fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
-                        error?.let { StatusMessage(it, error = true) }
+                        (error ?: refreshError)?.let { StatusMessage(it, error = true) }
                         notice?.let { StatusMessage(it) }
                         when {
                             current == null && restoring -> {
@@ -797,6 +850,7 @@ internal fun TempoApp(
                     TempoNavigation(coach, tab, current.queue.size) {
                         if (!busy && it != tab) {
                             tab = it
+                            if (it == TempoTab.Report || it == TempoTab.Queue) refreshPending = true
                             error = null
                             notice = null
                         }
@@ -1016,6 +1070,10 @@ private fun ProgramForm(
                 Text("Вернуть начатые занятия")
             }
         }
+    }
+    if (!editing) ProgramImportPanel(calendar, draft, enabled) {
+        error = null
+        scheduleError = null
     }
     OutlinedButton(modifier = Modifier.fillMaxWidth(),
         enabled = enabled && draft.lessons.size in 1 until programLessonLimit && draft.lessons.any { programDate(it.date) != null },

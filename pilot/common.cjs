@@ -1,6 +1,6 @@
 const crypto = require('node:crypto')
-function fail(message, codeStatus=400) {
-  throw Object.assign(new Error(message), {codeStatus})
+function fail(message, codeStatus=400, failureCode) {
+  throw Object.assign(new Error(message), {codeStatus,failureCode})
 }
 function text(value, max) {
   if (typeof value !== 'string' || value.length > max) fail('Проверь длину поля')

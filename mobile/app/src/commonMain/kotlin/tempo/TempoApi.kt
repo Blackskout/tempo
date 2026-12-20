@@ -127,12 +127,12 @@ internal data class Save(
 )
 
 @Serializable
-private data class Failure(val error: String)
+private data class Failure(val error: String, val code: String? = null)
 
 @Serializable
 private data class SavedRecord(val rev: Int)
 
-internal class ApiFailure(val status: Int, message: String) : Exception(message)
+internal class ApiFailure(val status: Int, message: String, val code: String? = null) : Exception(message)
 
 internal class TempoApi(private val origin: String, initialToken: String? = null) {
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
@@ -235,12 +235,13 @@ internal class TempoApi(private val origin: String, initialToken: String? = null
     private suspend fun check(response: HttpResponse): String {
         val body = response.bodyAsText()
         if (response.status.value in 200..299) return body
-        val message = runCatching { json.decodeFromString<Failure>(body).error }.getOrNull()
-        throw ApiFailure(response.status.value, message ?: when (response.status.value) {
+        val failure = runCatching { json.decodeFromString<Failure>(body) }.getOrNull()
+        val message = failure?.error ?: when (response.status.value) {
             401 -> "Сессия истекла. Войди снова."
             403 -> "Нет доступа к этому действию."
             else -> "Сервер вернул ошибку ${response.status.value}."
-        })
+        }
+        throw ApiFailure(response.status.value, message, failure?.code)
     }
 }
 
@@ -278,7 +279,9 @@ internal fun browserLaunchUrl(value: String, origin: String): Boolean {
 
 internal fun inviteCode(input: String, origin: String = pilotOrigin): String? {
     val value = input.trim()
+    val appLink = "tempo://invite/?origin=$origin#"
     val code = when {
+        value.startsWith(appLink) -> value.removePrefix(appLink)
         origin == pilotOrigin && value.startsWith("tempo://invite/") -> value.removePrefix("tempo://invite/")
         value.startsWith("$origin/join#") -> value.removePrefix("$origin/join#")
         value.startsWith("$origin/#") -> value.removePrefix("$origin/#")
