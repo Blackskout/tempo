@@ -2,8 +2,11 @@ package tempo
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -22,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -31,6 +35,9 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.pullToRefresh
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -43,6 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import kotlin.io.encoding.Base64
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -68,7 +78,9 @@ internal fun TempoApp(
     val scope = rememberCoroutineScope()
     var state by remember { mutableStateOf<State?>(null) }
     var program by remember { mutableStateOf<Program?>(null) }
+    var programEdited by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
+    var refreshing by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -89,6 +101,7 @@ internal fun TempoApp(
         api = TempoApi()
         state = null
         program = null
+        programEdited = false
         selected = null
         authoring = false
         invite = null
@@ -148,6 +161,7 @@ internal fun TempoApp(
         authoring = false
         selected = null
         program = null
+        programEdited = false
         error = null
         notice = null
         state?.let { if (it.d != it.today) run { refresh() } }
@@ -183,8 +197,12 @@ internal fun TempoApp(
             val coach = current?.u?.coach == null
             val detail = authoring || invite != null || selected != null
             val reportRow = if (coach) null else current?.rows?.firstOrNull()
-            val draft = remember(reportRow?.id, current?.d, reportRow?.sent) { reportRow?.let(::ReportDraft) }
+            val draft = remember(reportRow?.id, current?.d) { reportRow?.let(::ReportDraft) }
+            LaunchedEffect(reportRow) {
+                if (draft != null && !draft.edited && reportRow != null) draft.accept(reportRow)
+            }
             val scroll = rememberScrollState()
+            val refreshAvailable = current != null && !authoring && invite == null
             LaunchedEffect(current?.u?.id, selected, authoring, invite, joining, tab) { scroll.scrollTo(0) }
             Column(
                 Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
@@ -212,10 +230,30 @@ internal fun TempoApp(
                     }
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
-                if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-                Column(
-                    Modifier.weight(1f).fillMaxWidth().verticalScroll(scroll).padding(horizontal = 20.dp, vertical = 20.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
+                if (busy && !refreshing) LinearProgressIndicator(Modifier.fillMaxWidth())
+                ScrollableScreen(
+                    modifier = Modifier.weight(1f).fillMaxWidth(),
+                    scroll = scroll,
+                    refreshEnabled = refreshAvailable && !busy,
+                    refreshing = refreshing,
+                    onRefresh = {
+                        if (current != null) {
+                            run {
+                                refreshing = true
+                                try {
+                                    val client = selected
+                                    refresh(current.d.takeIf { client != null || draft?.edited == true })
+                                    if (client != null && program != null && !programEdited &&
+                                        state?.rows?.any { it.id == client } == true
+                                    ) {
+                                        program = api.program(client)
+                                    }
+                                } finally {
+                                    refreshing = false
+                                }
+                            }
+                        }
+                    },
                 ) {
                     Column(
                         Modifier.widthIn(max = if (current == null) 420.dp else 590.dp).fillMaxWidth(),
@@ -294,7 +332,7 @@ internal fun TempoApp(
                                 }
                             }
                             !coach && tab == TempoTab.Program -> {
-                                SectionTitle("Программа", "Кабинет клиента", busy) { run { refresh() } }
+                                PageTitle("Программа", "Кабинет клиента")
                                 ClientProgram(program?.sessions.orEmpty(), current, busy) { row, index ->
                                     run {
                                         api.save(Save("tick", row.id, current.d, row.rev, i = index))
@@ -303,7 +341,7 @@ internal fun TempoApp(
                                 }
                             }
                             !coach -> {
-                                SectionTitle("Отчёт за день", formatDate(current.d), busy) { run { refresh() } }
+                                PageTitle("Отчёт за день", formatDate(current.d))
                                 if (reportRow == null || draft == null) {
                                     Panel { MutedText("Отчёт появится здесь, когда тренер назначит программу.") }
                                 } else {
@@ -316,9 +354,10 @@ internal fun TempoApp(
                                         photoConsumed = { photoTarget = null; photoConsumed() },
                                     ) { values, note, images ->
                                         run {
-                                            api.save(Save("report", row.id, current.d, row.rev, values, note, images))
+                                            api.save(Save("report", row.id, current.d, draft.revisionFor(row), values, note, images))
                                             notice = "Отчёт отправлен."
                                             refresh()
+                                            state?.rows?.firstOrNull()?.let(draft::accept)
                                         }
                                     }
                                 }
@@ -347,26 +386,32 @@ internal fun TempoApp(
                                 if (row != null) {
                                     PageTitle(row.name, formatDate(current.d))
                                     if (row.sent > 0) {
-                                        key(row.id, current.d, row.sent, row.reply) {
-                                            ReviewForm(row, busy, api) { reply ->
+                                        key(row.id, current.d) {
+                                            ReviewForm(row, busy, api) { reply, revision ->
                                                 run {
-                                                    api.save(Save("reply", row.id, current.d, row.rev, reply = reply))
+                                                    api.save(Save("reply", row.id, current.d, revision, reply = reply))
                                                     notice = "Ответ отправлен."
                                                     refresh(current.d)
                                                 }
                                             }
                                         }
                                     } else Panel { MutedText("За этот день отчёта пока нет.") }
-                                    OutlinedButton(modifier = Modifier.fillMaxWidth(),
-                                        enabled = !busy, onClick = { run { program = api.program(row.id) } }) {
-                                        Text(if (program == null) "Открыть программу клиента" else "Загрузить программу заново")
+                                    if (program == null) {
+                                        OutlinedButton(modifier = Modifier.fillMaxWidth(),
+                                            enabled = !busy, onClick = {
+                                                run { program = api.program(row.id); programEdited = false }
+                                            }) {
+                                            Text("Открыть программу клиента")
+                                        }
                                     }
                                     program?.let { currentProgram ->
                                         key(row.id, currentProgram.stamp) {
-                                            ProgramForm(current.today, currentProgram.sessions, busy, "Сохранить программу", true) { lessons, confirm ->
+                                            ProgramForm(current.today, currentProgram.sessions, busy, "Сохранить программу",
+                                                editing = true, onEdit = { programEdited = true }) { lessons, confirm ->
                                                 run {
                                                     api.updateProgram(row.id, lessons, currentProgram.stamp, confirm)
                                                     program = api.program(row.id)
+                                                    programEdited = false
                                                     refresh(current.d)
                                                     notice = "Программа сохранена."
                                                 }
@@ -376,7 +421,7 @@ internal fun TempoApp(
                                 } else Text("Клиент недоступен. Вернись к списку.")
                             }
                             tab == TempoTab.Queue -> {
-                                SectionTitle("Отчёты", "На проверке · ${current.queue.size}", busy) { run { refresh() } }
+                                PageTitle("Отчёты", "На проверке · ${current.queue.size}")
                                 if (current.queue.isEmpty()) Panel { MutedText("Новых отчётов пока нет.") }
                                 current.queue.forEach { item ->
                                     ListEntry(item.name, formatDate(item.day), !busy) {
@@ -385,7 +430,7 @@ internal fun TempoApp(
                                 }
                             }
                             else -> {
-                                SectionTitle("Клиенты", "Кабинет тренера", busy) { run { refresh() } }
+                                PageTitle("Клиенты", "Кабинет тренера")
                                 PrimaryAction("Программа для нового клиента", !busy) { authoring = true; error = null }
                                 if (current.rows.isEmpty()) Panel { MutedText("Клиенты появятся после принятия приглашения.") }
                                 current.rows.forEach { row ->
@@ -411,12 +456,32 @@ internal fun TempoApp(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SectionTitle(title: String, subtitle: String, busy: Boolean, refresh: () -> Unit) {
-    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween) {
-        Column(Modifier.weight(1f)) { PageTitle(title, subtitle) }
-        TextButton(refresh, enabled = !busy) { Text("Обновить") }
+private fun ScrollableScreen(
+    modifier: Modifier,
+    scroll: ScrollState,
+    refreshEnabled: Boolean,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val pullState = rememberPullToRefreshState()
+    val refreshSemantics = if (refreshEnabled) Modifier.semantics {
+        customActions = listOf(CustomAccessibilityAction("Обновить данные") { onRefresh(); true })
+    } else Modifier
+    Box(modifier.pullToRefresh(refreshing, pullState, enabled = refreshEnabled, onRefresh = onRefresh)) {
+        Column(
+            Modifier.fillMaxSize().then(refreshSemantics).verticalScroll(scroll)
+                .padding(horizontal = 20.dp, vertical = 20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            content = content,
+        )
+        PullToRefreshDefaults.Indicator(
+            state = pullState,
+            isRefreshing = refreshing,
+            modifier = Modifier.align(Alignment.TopCenter),
+        )
     }
 }
 
@@ -490,6 +555,7 @@ private fun ProgramForm(
     busy: Boolean,
     button: String,
     editing: Boolean = false,
+    onEdit: () -> Unit = {},
     save: (List<Lesson>, Boolean) -> Unit,
 ) {
     var drafts by remember {
@@ -500,6 +566,7 @@ private fun ProgramForm(
     var error by remember { mutableStateOf<String?>(null) }
     fun change(index: Int, update: (LessonDraft) -> LessonDraft) {
         drafts = drafts.mapIndexed { i, draft -> if (i == index) update(draft) else draft }
+        onEdit()
         error = null
     }
     drafts.forEachIndexed { index, draft ->
@@ -515,14 +582,20 @@ private fun ProgramForm(
                 }
             }
             if (editing || drafts.size > 1) {
-                TextButton(enabled = !busy, onClick = { drafts = drafts.filterIndexed { i, _ -> i != index } }) {
+                TextButton(enabled = !busy, onClick = {
+                    drafts = drafts.filterIndexed { i, _ -> i != index }
+                    onEdit()
+                }) {
                     Text("Убрать занятие")
                 }
             }
         }
     }
     OutlinedButton(modifier = Modifier.fillMaxWidth(),
-        enabled = !busy && drafts.size < 60, onClick = { drafts = drafts + LessonDraft("", "", "") }) {
+        enabled = !busy && drafts.size < 60, onClick = {
+            drafts = drafts + LessonDraft("", "", "")
+            onEdit()
+        }) {
         Text("Добавить занятие")
     }
     if (editing) Row(verticalAlignment = Alignment.CenterVertically) {
@@ -547,10 +620,32 @@ private fun ProgramForm(
 }
 
 private class ReportDraft(row: Record) {
-    var fields by mutableStateOf(List(4) { row.values?.getOrNull(it)?.toString()?.removeSuffix(".0") ?: "" })
-    var note by mutableStateOf(row.note)
-    var photos by mutableStateOf(row.images)
+    private var savedFields = fieldsFrom(row)
+    private var savedNote = row.note
+    private var savedPhotos = row.images
+    private var savedRevision = row.rev
+    var fields by mutableStateOf(savedFields)
+    var note by mutableStateOf(savedNote)
+    var photos by mutableStateOf(savedPhotos)
     var error by mutableStateOf<String?>(null)
+    val edited: Boolean get() = fields != savedFields || note != savedNote || photos != savedPhotos
+
+    fun revisionFor(row: Record): Int =
+        if (fieldsFrom(row) == savedFields && row.note == savedNote && row.images == savedPhotos) row.rev
+        else savedRevision
+
+    fun accept(row: Record) {
+        savedFields = fieldsFrom(row)
+        savedNote = row.note
+        savedPhotos = row.images
+        savedRevision = row.rev
+        fields = savedFields
+        note = savedNote
+        photos = savedPhotos
+    }
+
+    private fun fieldsFrom(row: Record): List<String> =
+        List(4) { row.values?.getOrNull(it)?.toString()?.removeSuffix(".0") ?: "" }
 }
 
 @Composable
@@ -622,9 +717,13 @@ private fun ReportForm(
     }
 }
 
+private data class ReplyDraft(val text: String, val saved: String, val reportSent: Long, val revision: Int)
+
 @Composable
-private fun ReviewForm(row: Record, busy: Boolean, api: TempoApi, send: (String) -> Unit) {
-    var reply by remember { mutableStateOf(row.reply) }
+private fun ReviewForm(row: Record, busy: Boolean, api: TempoApi, send: (String, Int) -> Unit) {
+    var replyDraft by remember { mutableStateOf<ReplyDraft?>(null) }
+    val reply = replyDraft?.text ?: row.reply
+    LaunchedEffect(row.reply) { if (replyDraft?.text == row.reply) replyDraft = null }
     Panel {
         Heading("Отчёт клиента")
         for (start in listOf(0, 2)) {
@@ -641,8 +740,16 @@ private fun ReviewForm(row: Record, busy: Boolean, api: TempoApi, send: (String)
         if (row.note.isNotBlank()) Text(row.note)
         row.images.forEach { source -> key(source) { ReportPhoto(source, api) } }
     }
-    Field("Ответ клиенту", reply, !busy, multiline = true) { reply = it }
-    PrimaryAction("Отправить ответ", !busy && reply.isNotBlank()) { send(reply) }
+    Field("Ответ клиенту", reply, !busy, multiline = true) { text ->
+        replyDraft = if (text == row.reply) null
+        else replyDraft?.copy(text = text) ?: ReplyDraft(text, row.reply, row.sent, row.rev)
+    }
+    PrimaryAction("Отправить ответ", !busy && reply.isNotBlank()) {
+        val saved = replyDraft
+        val revision = if (saved != null && (saved.saved != row.reply || saved.reportSent != row.sent)) saved.revision
+        else row.rev
+        send(reply, revision)
+    }
 }
 
 internal data class PhotoImport(val jpeg: String? = null, val error: String? = null)
