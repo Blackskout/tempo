@@ -1,17 +1,27 @@
 <!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ТЕМП · Готовность проекта</title><link rel="stylesheet" href="style.css"></head>
-<body><header><div class="wrap"><strong><i></i>ТЕМП</strong><span>Готовность проекта</span><time></time></div></header>
+<body><header><div class="wrap"><strong><i></i>ТЕМП</strong><span>Готовность проекта</span><time id="report-date"><!-- render:report-date --></time></div></header>
 <main class="wrap">
 <section class="hero">
-<div class="intro"><small>Android и iPhone</small><h1>ТЕМП на KMP</h1><p id="lead"></p><button id="next">К ближайшей проверке <span>↘</span></button></div>
-<svg id="track" viewBox="0 0 520 254" aria-hidden="true"></svg>
+<div class="intro"><small>Android и iPhone</small><h1>ТЕМП на KMP</h1><p id="lead"><!-- render:lead --></p><a id="next" href="#closest-check">К ближайшей проверке <span aria-hidden="true">↘</span></a></div>
+<svg id="track" viewBox="0 0 520 254" role="img" aria-labelledby="track-title"><!-- render:track --></svg>
 </section>
+<section class="roadmap" aria-labelledby="roadmap-heading">
+<h2 id="roadmap-heading">Что делаем дальше</h2>
+<div class="roadmap-next">
+<small>Следующая правка</small><h3 id="roadmap-next-title"><!-- render:roadmap-next-title --></h3><p id="roadmap-next-description"><!-- render:roadmap-next-description --></p>
+</div>
+<div id="roadmap-groups" class="roadmap-groups"><!-- render:roadmap-groups --></div>
+</section>
+<div id="status-fallback"><!-- render:status-fallback --></div>
+<div id="status-interactive" hidden>
 <nav aria-label="Этапы проекта"></nav>
 <section class="work"><div class="list">
 <div class="bar"><h2 id="heading"></h2><span id="counter"></span></div>
 <div class="filters" role="group" aria-label="Статус"></div>
 <div id="rows"></div></div>
 <aside id="detail" tabindex="-1"></aside></section>
-<footer><p>Счётчики показывают, сколько пунктов выполнено в каждом разделе.</p><p id="meta"></p>
+</div>
+<footer><p>Счётчики показывают, сколько пунктов выполнено в каждом разделе.</p><p id="meta"><!-- render:meta --></p>
 <p>Веб-прототип хранит результаты предыдущих проверок. Мобильное приложение — основная версия продукта.</p></footer>
-</main><script src="data.js"></script><script src="view.js"></script></body></html>
+</main><script src="data.js"></script><script src="render.js"></script><script src="view.js"></script></body></html>

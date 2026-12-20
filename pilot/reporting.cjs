@@ -24,7 +24,10 @@ function enrol(db,id){
 function reporting(db){
   const joined=db.prepare('SELECT since FROM enrolment WHERE uid=?')
   const weeks=db.prepare('SELECT mask FROM report_weeks WHERE uid=? AND start<=? ORDER BY start DESC LIMIT 1')
-  const pending=db.prepare(`SELECT u.id,u.name,n.day,n.sent FROM nutrition n JOIN users u ON n.uid=u.id
+  const pending=db.prepare(`SELECT u.id,u.name,n.day,n.sent,
+    EXISTS (SELECT 1 FROM day_history h WHERE h.uid=n.uid AND h.day=n.day
+      AND json_extract(h.entry,'$.reply')<>'') AS corrected
+    FROM nutrition n JOIN users u ON n.uid=u.id
     WHERE n.reply='' AND u.coach=? AND u.disabled=0 ORDER BY n.sent,n.day,u.id`)
   const pastReplies=db.prepare(`SELECT n.day,n.reply FROM nutrition n LEFT JOIN reply_activity a USING(uid,day)
     WHERE n.uid=? AND n.day>=? AND n.day<? AND n.reply<>''
@@ -36,6 +39,7 @@ function reporting(db){
     const weekday=(new Date(d+'T12:00Z').getUTCDay()+6)%7
     return {mask,expected:row.rest?row.required:Boolean(mask & (1<<weekday))}
   }
-  return {since,schedule,pending:coach=>pending.all(coach),pastReplies:(id,today)=>pastReplies.all(id,since(id),today)}
+  return {since,schedule,pending:coach=>pending.all(coach).map(row=>({...row,corrected:Boolean(row.corrected)})),
+    pastReplies:(id,today)=>pastReplies.all(id,since(id),today)}
 }
 module.exports={setup,enrol,reporting}

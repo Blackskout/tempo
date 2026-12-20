@@ -50,6 +50,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
@@ -65,20 +67,25 @@ private val nutrientLabels = listOf("Калории, ккал", "Белки, г"
 
 @Composable
 internal fun TempoApp(
-    incomingInvite: String?,
+    serverOrigin: String,
+    incomingLink: IncomingLink?,
     share: (String) -> Unit,
     pickPhoto: () -> Unit,
     photo: PhotoImport?,
     photoConsumed: () -> Unit,
     sessionStore: SessionStore,
+    persistentDrafts: DraftStorage,
 ) {
-    var api by remember { mutableStateOf(TempoApi()) }
+    val showcase = serverOrigin == showcaseOrigin
+    val draftStorage = if (showcase) remember { DraftStorage.inMemory() } else persistentDrafts
+    var api by remember { mutableStateOf(TempoApi(serverOrigin)) }
     val activeApi = api
     DisposableEffect(activeApi) { onDispose { activeApi.close() } }
     val scope = rememberCoroutineScope()
+    val browser = LocalUriHandler.current
     var state by remember { mutableStateOf<State?>(null) }
+    var pastReport by remember { mutableStateOf<State?>(null) }
     var program by remember { mutableStateOf<Program?>(null) }
-    var programEdited by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var restoring by remember { mutableStateOf(true) }
@@ -90,6 +97,12 @@ internal fun TempoApp(
     var name by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
     var joining by remember { mutableStateOf(false) }
+    var entryMode by remember { mutableStateOf<EntryMode?>(null) }
+    var entryRetry by remember { mutableStateOf(0) }
+    var pendingEntry by remember { mutableStateOf<BrowserEntry?>(null) }
+    var rememberEntry by remember { mutableStateOf(false) }
+    var confirmedInvite by remember { mutableStateOf<InvitePreview?>(null) }
+    var processedLink by remember { mutableStateOf<IncomingLink?>(null) }
     var selected by remember { mutableStateOf<Long?>(null) }
     var authoring by remember { mutableStateOf(false) }
     var invite by remember { mutableStateOf<Invite?>(null) }
@@ -98,10 +111,10 @@ internal fun TempoApp(
     var photoTarget by remember { mutableStateOf<Pair<Long, String>?>(null) }
 
     fun clearSession() {
-        api = TempoApi()
+        api = TempoApi(serverOrigin)
         state = null
+        pastReport = null
         program = null
-        programEdited = false
         selected = null
         authoring = false
         invite = null
@@ -111,6 +124,8 @@ internal fun TempoApp(
         password = ""
         passwordVisible = false
         name = ""
+        pendingEntry = null
+        confirmedInvite = null
         restoring = false
     }
 
@@ -156,15 +171,86 @@ internal fun TempoApp(
         restoring = false
     }
 
-    fun closeDetail() {
+    suspend fun storeAndEnter(session: String) {
+        password = ""
+        passwordVisible = false
+        joining = false
+        code = ""
+        confirmedInvite = null
+        restoring = true
+        if (!sessionStore.write(session)) {
+            notice = "Вход не удалось сохранить на устройстве. После закрытия потребуется войти снова."
+        }
+        enterCabinet()
+    }
+
+    fun finishBrowserEntry() {
+        val attempt = pendingEntry ?: return
+        run {
+            val session = try {
+                api.finishEntry(attempt.key)
+            } catch (e: ApiFailure) {
+                if (e.status == 409 || e.status == 410) pendingEntry = null
+                throw e
+            }
+            if (session == null) {
+                notice = "Заверши вход в браузере, затем вернись в ТЕМП."
+            } else {
+                pendingEntry = null
+                storeAndEnter(session)
+            }
+        }
+    }
+
+    suspend fun closeDetail() {
         invite = null
         authoring = false
         selected = null
         program = null
-        programEdited = false
         error = null
         notice = null
-        state?.let { if (it.d != it.today) run { refresh() } }
+        state?.let { if (it.d != it.today) refresh() }
+    }
+
+    suspend fun openQueuedReport(item: Pending, sameDay: State? = null): Boolean {
+        val loaded = sameDay?.takeIf { it.d == item.day } ?: api.state(item.day)
+        if (loaded.queue.none { it.id == item.id && it.day == item.day } ||
+            loaded.rows.none { it.id == item.id && it.sent > 0 && it.reply.isBlank() }
+        ) return false
+        state = loaded
+        selected = item.id
+        program = null
+        return true
+    }
+
+    suspend fun sendReply(current: State, row: Record, reply: String, revision: Int, advance: Boolean) {
+        val change = Save("reply", row.id, current.d, revision, reply = reply.trim())
+        val refreshed = try {
+            val savedRevision = api.save(change)
+            state = current.copy(
+                rows = current.rows.map {
+                    if (it.id == row.id) it.copy(reply = change.reply, rev = savedRevision) else it
+                },
+                queue = current.queue.filterNot { it.id == row.id && it.day == current.d },
+            )
+            null
+        } catch (e: ApiFailure) {
+            if (e.status != 409) throw e
+            val latest = api.state(current.d)
+            state = latest
+            val saved = latest.rows.firstOrNull { it.id == row.id }
+            if (saved == null || saved.reply != change.reply || saved.sent != row.sent) throw e
+            latest
+        }
+
+        notice = "Ответ отправлен."
+        val latest = refreshed ?: api.state(current.d)
+        state = latest
+        if (!advance) return
+        val next = latest.nextReport(row.id, current.d)
+        if (next != null && openQueuedReport(next, latest)) return
+        if (next != null || latest.d != latest.today) refresh()
+        selected = null
     }
 
     LaunchedEffect(Unit) {
@@ -173,17 +259,35 @@ internal fun TempoApp(
             if (saved == null) {
                 restoring = false
             } else {
-                api = TempoApi(saved)
+                api = TempoApi(serverOrigin, saved)
                 enterCabinet()
             }
         }
     }
 
-    LaunchedEffect(incomingInvite) {
-        inviteCode(incomingInvite.orEmpty())?.let {
+    LaunchedEffect(restoring, state?.u?.id, entryRetry) {
+        if (!restoring && state == null && entryMode == null) {
+            run { entryMode = api.entryMode() }
+        }
+    }
+
+    LaunchedEffect(incomingLink, busy) {
+        val link = incomingLink ?: return@LaunchedEffect
+        if (busy || processedLink === link) return@LaunchedEffect
+        processedLink = link
+        val url = link.url
+        if (url == entryReturnUrl) {
+            finishBrowserEntry()
+            return@LaunchedEffect
+        }
+        inviteCode(url, serverOrigin)?.let {
             joining = true
             passwordVisible = false
             code = it
+            confirmedInvite = null
+            pendingEntry = null
+            error = null
+            if (state != null) notice = "Приглашение открыто. Чтобы принять его, сначала выйди из текущего профиля."
         }
     }
 
@@ -196,14 +300,59 @@ internal fun TempoApp(
             val current = state
             val coach = current?.u?.coach == null
             val detail = authoring || invite != null || selected != null
-            val reportRow = if (coach) null else current?.rows?.firstOrNull()
-            val draft = remember(reportRow?.id, current?.d) { reportRow?.let(::ReportDraft) }
-            LaunchedEffect(reportRow) {
-                if (draft != null && !draft.edited && reportRow != null) draft.accept(reportRow)
+            val reportState = pastReport ?: current
+            val reportRow = if (coach) null else reportState?.rows?.firstOrNull()
+            val reportCodec = ReportDraftSnapshot.serializer()
+            val draftFile = if (reportRow != null && reportState != null) {
+                reportDraftFile(serverOrigin, reportState.u.id, reportState.d)
+            } else null
+            val reportLoad = rememberDraft(draftFile, draftStorage, reportCodec) {
+                ReportDraft(checkNotNull(reportRow), it)
+            }
+            val draft = reportLoad.draft
+            LaunchedEffect(reportRow, draft) {
+                if (draft != null && draft.snapshot == null && reportRow != null) draft.accept(reportRow)
+            }
+            var pastDays by remember(current?.u?.id) { mutableStateOf(emptyList<String>()) }
+            var choosingReportDate by remember(current?.u?.id) { mutableStateOf(false) }
+            var pastListError by remember(current?.u?.id) { mutableStateOf(false) }
+            var listRetry by remember { mutableStateOf(0) }
+            LaunchedEffect(current?.u?.id, current?.today, current?.since, tab, pastReport?.d,
+                draft?.storedSnapshot != null, listRetry) {
+                if (current == null || coach || tab != TempoTab.Report) return@LaunchedEffect
+                try {
+                    pastDays = draftStorage.pastReports(serverOrigin, current.u.id, current.since, current.today)
+                    pastListError = false
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    pastListError = true
+                }
+            }
+            val programCodec = ProgramDraftSnapshot.serializer()
+            val programFile = if (current != null && coach && invite == null &&
+                (authoring || (selected != null && program != null))) {
+                programDraftFile(serverOrigin, current.u.id, selected)
+            } else null
+            val programLoad = rememberDraft(programFile, draftStorage, programCodec) {
+                ProgramDraft(checkNotNull(current).today, program, it)
+            }
+            val programDraft = programLoad.draft
+            LaunchedEffect(program, programDraft) {
+                val latest = program
+                if (latest != null && programDraft != null && programDraft.snapshot == null) programDraft.accept(latest)
+            }
+            suspend fun flushReportDraft() {
+                if (draftFile != null && draft != null) draftStorage.save(draftFile, reportCodec, draft)
+            }
+            suspend fun flushProgramDraft() {
+                if (programFile != null && programDraft != null) draftStorage.save(programFile, programCodec, programDraft)
             }
             val scroll = rememberScrollState()
             val refreshAvailable = current != null && !authoring && invite == null
-            LaunchedEffect(current?.u?.id, selected, authoring, invite, joining, tab) { scroll.scrollTo(0) }
+            LaunchedEffect(current?.u?.id, current?.d, selected, authoring, invite, joining, tab, pastReport?.d) {
+                scroll.scrollTo(0)
+            }
             Column(
                 Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
             ) {
@@ -214,7 +363,14 @@ internal fun TempoApp(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         if (detail) {
-                            TextButton(::closeDetail, enabled = !busy) {
+                            TextButton(enabled = !busy, onClick = {
+                                run {
+                                    flushProgramDraft()
+                                    if (programDraft?.storageError == true) {
+                                        notice = "Сначала повтори сохранение черновика программы."
+                                    } else closeDetail()
+                                }
+                            }) {
                                 Text(if (tab == TempoTab.Queue) "‹  К отчётам" else "‹  К клиентам")
                             }
                             TempoBrand()
@@ -222,6 +378,7 @@ internal fun TempoApp(
                             TempoBrand()
                             TextButton(enabled = !busy, onClick = {
                                 run {
+                                    flushReportDraft()
                                     forgetSession()
                                     try { api.logout() } finally { clearSession() }
                                 }
@@ -242,12 +399,15 @@ internal fun TempoApp(
                                 refreshing = true
                                 try {
                                     val client = selected
-                                    refresh(current.d.takeIf { client != null || draft?.edited == true })
-                                    if (client != null && program != null && !programEdited &&
-                                        state?.rows?.any { it.id == client } == true
-                                    ) {
-                                        program = api.program(client)
+                                    flushReportDraft()
+                                    refresh(current.d.takeIf { client != null || draft?.storageError == true })
+                                    pastReport?.let { pastReport = api.state(it.d) }
+                                    if (client != null && program != null && state?.rows?.any { it.id == client } == true) {
+                                        val latest = api.program(client)
+                                        program = latest
+                                        if (programDraft?.awaitingRefresh == true) programDraft.accept(latest)
                                     }
+                                    listRetry++
                                 } finally {
                                     refreshing = false
                                 }
@@ -275,6 +435,98 @@ internal fun TempoApp(
                                         }
                                     }) {
                                         Text("Войти заново")
+                                    }
+                                }
+                            }
+                            current == null && entryMode == null -> {
+                                Spacer(Modifier.height(20.dp))
+                                TempoBrand()
+                                PageTitle("Подключаемся к ТЕМПу", null, prominent = true)
+                                if (error != null) PrimaryAction("Повторить", !busy) { entryRetry++ }
+                            }
+                            current == null && showcase -> {
+                                Spacer(Modifier.height(20.dp))
+                                TempoBrand()
+                                Spacer(Modifier.height(18.dp))
+                                PageTitle("Учебный ТЕМП", "Программа и отчёты вымышленных клиентов", prominent = true)
+                                if (entryMode?.demo == true) {
+                                    PrimaryAction("Войти как тренер", !busy) {
+                                        run { storeAndEnter(api.visitShowcase(ShowcaseRole.Coach)) }
+                                    }
+                                    OutlinedButton(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        enabled = !busy,
+                                        onClick = { run { storeAndEnter(api.visitShowcase(ShowcaseRole.Client)) } },
+                                    ) { Text("Войти как клиент") }
+                                } else {
+                                    StatusMessage("По этому адресу нет учебного стенда.", error = true)
+                                    PrimaryAction("Проверить ещё раз", !busy) { entryMode = null; entryRetry++ }
+                                }
+                            }
+                            current == null && entryMode?.yandexOnly == true -> {
+                                Spacer(Modifier.height(20.dp))
+                                TempoBrand()
+                                Spacer(Modifier.height(18.dp))
+                                PageTitle(if (joining) "Вход по приглашению" else "Войти в ТЕМП", null, prominent = true)
+                                val attempt = pendingEntry
+                                val coachPreview = confirmedInvite
+                                when {
+                                    entryMode?.mobile != true ->
+                                        StatusMessage("На этом сервере мобильный вход ещё не подключён.", error = true)
+                                    attempt != null -> {
+                                        MutedText("Подтверди вход в браузере и вернись в приложение.")
+                                        PrimaryAction("Проверить вход", !busy, ::finishBrowserEntry)
+                                        TextButton(enabled = !busy, onClick = {
+                                            pendingEntry = null
+                                            error = null
+                                            notice = null
+                                        }) { Text("Начать вход заново") }
+                                    }
+                                    joining && coachPreview == null -> {
+                                        Field("Код или ссылка приглашения", code, !busy) { code = it }
+                                        PrimaryAction("Проверить приглашение", !busy && code.isNotBlank()) {
+                                            val value = inviteCode(code, serverOrigin)
+                                            if (value == null) {
+                                                error = "Вставь код или ссылку из приглашения."
+                                            } else run { confirmedInvite = api.previewInvite(value) }
+                                        }
+                                    }
+                                    else -> {
+                                        if (joining && coachPreview != null) {
+                                            Panel { Text("Тренер — ${coachPreview.coach}") }
+                                            Field("Имя", name, !busy) { name = it }
+                                        }
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Checkbox(rememberEntry, { rememberEntry = it }, enabled = !busy)
+                                            Text("Личное устройство. Сохранить вход дольше.")
+                                        }
+                                        PrimaryAction(
+                                            if (joining) "Принять и войти через Яндекс ID" else "Войти через Яндекс ID",
+                                            !busy && (!joining || name.isNotBlank() && name.trim().length <= 36),
+                                        ) {
+                                            run {
+                                                val value = if (joining) checkNotNull(inviteCode(code, serverOrigin)) else ""
+                                                val started = api.startEntry(value, name.trim(), rememberEntry)
+                                                pendingEntry = started
+                                                try {
+                                                    browser.openUri(started.url)
+                                                } catch (_: IllegalArgumentException) {
+                                                    pendingEntry = null
+                                                    error = "Не удалось открыть браузер. Попробуй ещё раз."
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                                if (attempt == null) {
+                                    TextButton(modifier = Modifier.align(Alignment.CenterHorizontally),
+                                        enabled = !busy, onClick = {
+                                            joining = !joining
+                                            confirmedInvite = null
+                                            error = null
+                                            notice = null
+                                        }) {
+                                        Text(if (joining) "У меня уже есть аккаунт" else "У меня есть приглашение")
                                     }
                                 }
                             }
@@ -306,20 +558,11 @@ internal fun TempoApp(
                                 )
                                 PrimaryAction(if (joining) "Принять приглашение" else "Войти",
                                     enabled = !busy && login.isNotBlank() && password.isNotBlank(), onClick = {
-                                    val token = if (joining) inviteCode(code) else ""
+                                    val token = if (joining) inviteCode(code, serverOrigin) else ""
                                     if (token == null) {
                                         error = "Вставь код или ссылку из приглашения."
                                     } else run {
-                                        val session = api.authenticate(login.trim(), password, name, token)
-                                        password = ""
-                                        passwordVisible = false
-                                        joining = false
-                                        code = ""
-                                        restoring = true
-                                        if (!sessionStore.write(session)) {
-                                            notice = "Вход не удалось сохранить. При следующем открытии может понадобиться пароль."
-                                        }
-                                        enterCabinet()
+                                        storeAndEnter(api.authenticate(login.trim(), password, name, token))
                                     }
                                 })
                                 TextButton(modifier = Modifier.align(Alignment.CenterHorizontally),
@@ -341,29 +584,103 @@ internal fun TempoApp(
                                 }
                             }
                             !coach -> {
-                                PageTitle("Отчёт за день", formatDate(current.d))
-                                if (reportRow == null || draft == null) {
+                                val report = checkNotNull(reportState)
+                                PageTitle("Отчёт за день", formatDate(report.d))
+                                fun openReportDay(day: String) {
+                                    run {
+                                        flushReportDraft()
+                                        if (draft?.storageError != true) pastReport = api.state(day)
+                                    }
+                                }
+                                if (choosingReportDate) {
+                                    val first = programDate(current.since)
+                                    val last = programDate(current.today)
+                                    if (first != null && last != null && first < last) {
+                                        val marked = current.pastReplies.mapNotNull { programDate(it.day) }.toSet()
+                                        DatePickerDialog("Отчёт за какую дату?", first, last, last, marked,
+                                            markerDescription = "есть ответ тренера", available = { it < last },
+                                            dismiss = { choosingReportDate = false }) {
+                                            choosingReportDate = false
+                                            openReportDay(it.toString())
+                                        }
+                                    }
+                                }
+                                if (pastReport != null) {
+                                    OutlinedButton(enabled = !busy, onClick = {
+                                        run {
+                                            flushReportDraft()
+                                            if (draft?.storageError != true) {
+                                                if (report.today != current.today) refresh()
+                                                pastReport = null
+                                            }
+                                        }
+                                    }) { Text("К сегодняшнему отчёту") }
+                                    if (reportRow?.sent == 0L) MutedText("За этот день отчёт ещё не отправлен.")
+                                } else {
+                                    if (current.since < current.today) {
+                                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy,
+                                            onClick = { choosingReportDate = true }) { Text("Выбрать прошлую дату") }
+                                    }
+                                    if (current.pastReplies.isNotEmpty()) {
+                                        Panel {
+                                            Heading("Недавние ответы тренера")
+                                            current.pastReplies.forEach { reply ->
+                                                TextButton(onClick = { openReportDay(reply.day) }, enabled = !busy) {
+                                                    Text(formatDate(reply.day))
+                                                }
+                                            }
+                                        }
+                                    }
+                                    pastDays.forEach { day ->
+                                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
+                                            openReportDay(day)
+                                        }) { Text("Продолжить отчёт за ${formatDate(day)}") }
+                                    }
+                                    if (pastListError) {
+                                        StatusMessage("Не удалось прочитать список черновиков.", error = true)
+                                        TextButton(onClick = { listRetry++ }) { Text("Повторить") }
+                                    }
+                                }
+                                if (reportRow == null || draftFile == null) {
                                     Panel { MutedText("Отчёт появится здесь, когда тренер назначит программу.") }
+                                } else if (draft == null) {
+                                    DraftLoading(reportLoad)
                                 } else {
                                     val row = reportRow
-                                    val reportKey = row.id to current.d
+                                    val reportKey = row.id to report.d
+                                    if (draft.awaitingRefresh && !busy) {
+                                        MutedText("Отчёт принят. Потяни экран вниз, чтобы обновить данные.")
+                                    }
                                     ReportForm(
-                                        row, draft, busy, api,
+                                        row, draft, busy || draft.awaitingRefresh, api,
                                         pickPhoto = { photoTarget = reportKey; pickPhoto() },
                                         photo = photo.takeIf { photoTarget == reportKey },
                                         photoConsumed = { photoTarget = null; photoConsumed() },
+                                        retryStorage = { scope.launch { flushReportDraft() } },
                                     ) { values, note, images ->
                                         run {
-                                            api.save(Save("report", row.id, current.d, draft.revisionFor(row), values, note, images))
+                                            val change = Save("report", row.id, report.d, draft.revisionFor(row), values, note, images)
+                                            val recovered = try {
+                                                api.save(change)
+                                                null
+                                            } catch (e: ApiFailure) {
+                                                if (e.status != 409) throw e
+                                                api.findSubmittedReport(change) ?: throw e
+                                            }
+                                            draft.confirmSent()
+                                            flushReportDraft()
                                             notice = "Отчёт отправлен."
-                                            refresh()
-                                            state?.rows?.firstOrNull()?.let(draft::accept)
+                                            val updated = recovered ?: api.state(report.d)
+                                            if (pastReport != null || updated.d != updated.today) pastReport = updated
+                                            else state = updated
+                                            updated.rows.firstOrNull { it.id == row.id }?.let(draft::accept)
                                         }
                                     }
                                 }
                             }
                             invite != null -> {
-                                val token = inviteCode(invite?.url.orEmpty())
+                                val url = invite?.url.orEmpty()
+                                val token = inviteCode(url, serverOrigin)
                                 PageTitle("Приглашение готово", "Отправь его клиенту. Код одноразовый и действует до 30 минут.")
                                 if (token != null) {
                                     Panel(highlighted = true) {
@@ -371,49 +688,74 @@ internal fun TempoApp(
                                         SelectionContainer { Text(token, style = MaterialTheme.typography.titleMedium) }
                                     }
                                     PrimaryAction("Поделиться приглашением", true) {
-                                        share("ТЕМП — приглашение\ntempo://invite/$token\nКод для ввода в ТЕМП:\n$token")
+                                        val link = if (url.startsWith("$serverOrigin/join#")) url else "tempo://invite/$token"
+                                        share("ТЕМП — приглашение\n$link\nКод для ввода в ТЕМП:\n$token")
                                     }
                                 }
                             }
                             authoring -> {
                                 PageTitle("Новая программа", "Клиент получит занятия по приглашению.")
-                                ProgramForm(current.today, emptyList(), busy, "Создать приглашение") { lessons, _ ->
-                                    run { invite = api.invite(lessons) }
+                                if (programDraft == null) DraftLoading(programLoad)
+                                else ProgramForm(
+                                    current.today, programDraft, busy, "Создать приглашение",
+                                    retryStorage = { scope.launch { flushProgramDraft() } },
+                                ) { lessons, _ ->
+                                    run {
+                                        val created = api.invite(lessons)
+                                        programDraft.confirmSaved()
+                                        flushProgramDraft()
+                                        invite = created
+                                        if (programDraft.storageError) notice = "Приглашение создано, но черновик остался на устройстве."
+                                    }
                                 }
                             }
                             selected != null -> {
                                 val row = current.rows.firstOrNull { it.id == selected }
                                 if (row != null) {
                                     PageTitle(row.name, formatDate(current.d))
+                                    val fromQueue = tab == TempoTab.Queue
                                     if (row.sent > 0) {
                                         key(row.id, current.d) {
-                                            ReviewForm(row, busy, api) { reply, revision ->
-                                                run {
-                                                    api.save(Save("reply", row.id, current.d, revision, reply = reply))
-                                                    notice = "Ответ отправлен."
-                                                    refresh(current.d)
-                                                }
+                                            ReviewForm(row, busy, api, fromQueue) { reply, revision ->
+                                                run { sendReply(current, row, reply, revision, fromQueue) }
                                             }
                                         }
                                     } else Panel { MutedText("За этот день отчёта пока нет.") }
-                                    if (program == null) {
+                                    if (!fromQueue && program == null) {
                                         OutlinedButton(modifier = Modifier.fillMaxWidth(),
                                             enabled = !busy, onClick = {
-                                                run { program = api.program(row.id); programEdited = false }
+                                                run { program = api.program(row.id) }
                                             }) {
                                             Text("Открыть программу клиента")
                                         }
                                     }
                                     program?.let { currentProgram ->
-                                        key(row.id, currentProgram.stamp) {
-                                            ProgramForm(current.today, currentProgram.sessions, busy, "Сохранить программу",
-                                                editing = true, onEdit = { programEdited = true }) { lessons, confirm ->
+                                        if (programDraft == null) DraftLoading(programLoad)
+                                        else key(row.id) {
+                                            ProgramForm(
+                                                current.today, programDraft, busy, "Сохранить программу",
+                                                server = currentProgram,
+                                                retryStorage = { scope.launch { flushProgramDraft() } },
+                                            ) { lessons, confirm ->
                                                 run {
-                                                    api.updateProgram(row.id, lessons, currentProgram.stamp, confirm)
-                                                    program = api.program(row.id)
-                                                    programEdited = false
-                                                    refresh(current.d)
+                                                    val stamp = checkNotNull(programDraft.baseStamp)
+                                                    val latest = try {
+                                                        api.updateProgram(row.id, lessons, stamp, confirm)
+                                                        null
+                                                    } catch (e: ApiFailure) {
+                                                        if (e.status != 409) throw e
+                                                        val updated = api.program(row.id)
+                                                        program = updated
+                                                        if (!updated.matchesSchedule(lessons)) throw e
+                                                        updated
+                                                    }
+                                                    programDraft.confirmSaved()
+                                                    flushProgramDraft()
                                                     notice = "Программа сохранена."
+                                                    val saved = latest ?: api.program(row.id)
+                                                    program = saved
+                                                    programDraft.accept(saved)
+                                                    refresh(current.d)
                                                 }
                                             }
                                         }
@@ -424,14 +766,23 @@ internal fun TempoApp(
                                 PageTitle("Отчёты", "На проверке · ${current.queue.size}")
                                 if (current.queue.isEmpty()) Panel { MutedText("Новых отчётов пока нет.") }
                                 current.queue.forEach { item ->
-                                    ListEntry(item.name, formatDate(item.day), !busy) {
-                                        run { refresh(item.day); program = null; selected = item.id }
+                                    val dayLabel = formatDate(item.day)
+                                    val subtitle = if (item.corrected) "$dayLabel · Исправлен" else dayLabel
+                                    ListEntry(item.name, subtitle, !busy) {
+                                        run {
+                                            if (!openQueuedReport(item)) {
+                                                refresh()
+                                                notice = "Этот отчёт уже снят с проверки."
+                                            }
+                                        }
                                     }
                                 }
                             }
                             else -> {
                                 PageTitle("Клиенты", "Кабинет тренера")
-                                PrimaryAction("Программа для нового клиента", !busy) { authoring = true; error = null }
+                                if (!showcase) {
+                                    PrimaryAction("Программа для нового клиента", !busy) { authoring = true; error = null }
+                                }
                                 if (current.rows.isEmpty()) Panel { MutedText("Клиенты появятся после принятия приглашения.") }
                                 current.rows.forEach { row ->
                                     ListEntry(row.name, null, !busy) {
@@ -539,78 +890,183 @@ private fun ClientProgram(lessons: List<Lesson>, current: State, busy: Boolean, 
 private val months = listOf("января", "февраля", "марта", "апреля", "мая", "июня",
     "июля", "августа", "сентября", "октября", "ноября", "декабря")
 
-private fun formatDate(date: String): String {
+internal fun formatDate(date: String): String {
     val parts = date.split('-')
     val month = parts.getOrNull(1)?.toIntOrNull()?.let { months.getOrNull(it - 1) } ?: return date
     val day = parts.getOrNull(2)?.toIntOrNull() ?: return date
     return "$day $month"
 }
 
-private data class LessonDraft(val date: String, val title: String, val exercises: String, val rest: Boolean = false, val required: Boolean = false)
+@Composable
+private fun DraftLoading(load: DraftLoad<*>) {
+    if (load.failed) {
+        StatusMessage("Не удалось открыть черновик на устройстве.", error = true)
+        OutlinedButton(onClick = load.retry) { Text("Повторить загрузку") }
+    } else MutedText("Открываю черновик…")
+}
+
+private sealed interface ChooseProgramDate {
+    data object Add : ChooseProgramDate
+    data object RepeatWeek : ChooseProgramDate
+    data class Move(val index: Int) : ChooseProgramDate
+    data class Copy(val index: Int) : ChooseProgramDate
+}
 
 @Composable
 private fun ProgramForm(
     today: String,
-    initial: List<Lesson>,
+    draft: ProgramDraft,
     busy: Boolean,
     button: String,
-    editing: Boolean = false,
-    onEdit: () -> Unit = {},
+    server: Program? = null,
+    retryStorage: () -> Unit,
     save: (List<Lesson>, Boolean) -> Unit,
 ) {
-    var drafts by remember {
-        mutableStateOf(initial.map { LessonDraft(it.date, it.title, it.ex.joinToString("\n"), it.rest, it.required) }
-            .ifEmpty { if (editing) emptyList() else listOf(LessonDraft(today, "", "")) })
-    }
-    var confirm by remember { mutableStateOf(false) }
+    val editing = server != null
+    val enabled = !busy && !draft.awaitingRefresh
+    val conflict = server != null && draft.conflictsWith(server)
+    val calendar = remember(today, server?.last) { ProgramCalendar(today, server?.last) }
+    val started = server?.sessions.orEmpty().filter { it.done.isNotEmpty() }.map { it.date }.toSet()
+    val missingStarted = server?.let(draft::missingStartedLessons).orEmpty()
+    val overLimit = draft.lessons.size > programLessonLimit
+    var confirm by remember(server?.stamp) { mutableStateOf(false) }
+    var showingServer by remember(server?.stamp) { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
+    var scheduleError by remember { mutableStateOf<String?>(null) }
+    var picker by remember { mutableStateOf<ChooseProgramDate?>(null) }
     fun change(index: Int, update: (LessonDraft) -> LessonDraft) {
-        drafts = drafts.mapIndexed { i, draft -> if (i == index) update(draft) else draft }
-        onEdit()
+        draft.lessons = draft.lessons.mapIndexed { i, lesson -> if (i == index) update(lesson) else lesson }
         error = null
     }
-    drafts.forEachIndexed { index, draft ->
+
+    picker?.let { action ->
+        val datedLessons = draft.lessons.mapNotNull { programDate(it.date) }.toSet()
+        val source = when (action) {
+            is ChooseProgramDate.Move -> programDate(draft.lessons[action.index].date)
+            is ChooseProgramDate.Copy -> programDate(draft.lessons[action.index].date)
+            ChooseProgramDate.RepeatWeek -> datedLessons.filter { it >= calendar.today }.minOrNull()
+            ChooseProgramDate.Add -> null
+        }
+        val title = when (action) {
+            ChooseProgramDate.Add -> "Дата занятия"
+            ChooseProgramDate.RepeatWeek -> "Какую неделю повторить?"
+            is ChooseProgramDate.Move -> "На какой день перенести?"
+            is ChooseProgramDate.Copy -> "На какой день скопировать?"
+        }
+        DatePickerDialog(title, calendar.today, calendar.last, source, datedLessons,
+            markerDescription = "есть занятие", available = { day ->
+            when (action) {
+                ChooseProgramDate.RepeatWeek -> datedLessons.any { weekStart(it) == weekStart(day) }
+                is ChooseProgramDate.Move -> day == source || day !in datedLessons
+                else -> day !in datedLessons
+            }
+        }, dismiss = { picker = null }) { day ->
+            val date = day.toString()
+            val result = when (action) {
+                ChooseProgramDate.Add -> draft.scheduleLesson(null, date, calendar)
+                ChooseProgramDate.RepeatWeek -> draft.copyWeek(date, calendar)
+                is ChooseProgramDate.Move -> draft.scheduleLesson(action.index, date, calendar, started)
+                is ChooseProgramDate.Copy -> draft.scheduleLesson(action.index, date, calendar, started, copy = true)
+            }
+            picker = null
+            error = null
+            scheduleError = when (result) {
+                ScheduleResult.Applied -> null
+                ScheduleResult.Occupied -> "На эти даты уже запланированы занятия. Черновик сохранён как был."
+                ScheduleResult.OutsideWindow -> "Выбери даты с ${formatDate(today)} по ${formatDate(calendar.last.toString())}."
+                ScheduleResult.LessonLimit -> "В программе помещается до $programLessonLimit занятий."
+                ScheduleResult.EmptyWeek -> "На этой неделе нет занятий для копирования."
+                ScheduleResult.Started -> "В этом занятии есть отметки. Его можно скопировать на другой день."
+            }
+        }
+    }
+    DraftStatus(draft, retryStorage)
+    if (draft.awaitingRefresh && !busy) {
+        MutedText("Программа сохранена. Потяни экран вниз, чтобы загрузить её.")
+    }
+    if (conflict) {
+        Panel(highlighted = true) {
+            Heading("Программа на сервере изменилась")
+            MutedText("Черновик сохранён ниже. Сверь занятия перед сохранением.")
+            TextButton(onClick = { showingServer = !showingServer }) {
+                Text(if (showingServer) "Скрыть версию с сервера" else "Посмотреть версию с сервера")
+            }
+            if (showingServer) {
+                if (server.sessions.isEmpty()) MutedText("Предстоящих занятий нет.")
+                server.sessions.forEach { lesson ->
+                    Text("${formatDate(lesson.date)} · ${lesson.title}")
+                    if (lesson.rest && lesson.required) MutedText("Нужен отчёт")
+                    lesson.ex.forEach { MutedText(it) }
+                }
+                TextButton(enabled = enabled, onClick = {
+                    draft.reviewed(server)
+                    confirm = false
+                }) { Text("Сверил. Продолжить со своим черновиком") }
+            }
+        }
+    }
+    if (missingStarted.isNotEmpty()) {
+        Panel(highlighted = true) {
+            Heading("В программе появились отметки")
+            MutedText("Верни начатые занятия на исходные даты, чтобы сохранить отметки клиента.")
+            TextButton(enabled = enabled, onClick = {
+                draft.restoreStartedLessons(missingStarted)
+                error = null
+            }) {
+                Text("Вернуть начатые занятия")
+            }
+        }
+    }
+    OutlinedButton(modifier = Modifier.fillMaxWidth(),
+        enabled = enabled && draft.lessons.size in 1 until programLessonLimit && draft.lessons.any { programDate(it.date) != null },
+        onClick = { picker = ChooseProgramDate.RepeatWeek }) { Text("Повторить неделю") }
+    scheduleError?.let { StatusMessage(it, error = true) }
+    draft.lessons.withIndex().sortedBy { it.value.date.ifBlank { "~" } }.forEachIndexed { order, (index, lesson) ->
+        val locked = lesson.date in started
         Panel {
-            Heading("Занятие ${index + 1}")
-            Field("Дата · ГГГГ-ММ-ДД", draft.date, !busy) { value -> change(index) { it.copy(date = value) } }
-            if (draft.rest) {
+            Heading("Занятие ${order + 1}")
+            if (locked) {
+                MutedText("${formatDate(lesson.date)} · Есть отметки клиента")
+            } else {
+                OutlinedButton(enabled = enabled, onClick = { picker = ChooseProgramDate.Move(index) }) {
+                    Text(if (lesson.date.isBlank()) "Выбрать дату" else "${formatDate(lesson.date)} · Изменить дату")
+                }
+            }
+            if (lesson.rest) {
                 Text("День отдыха")
             } else {
-                Field("Название занятия", draft.title, !busy) { value -> change(index) { it.copy(title = value) } }
-                Field("Упражнения · по одному в строке", draft.exercises, !busy, multiline = true) { value ->
+                Field("Название занятия", lesson.title, enabled) { value -> change(index) { it.copy(title = value) } }
+                Field("Упражнения · по одному в строке", lesson.exercises, enabled, multiline = true) { value ->
                     change(index) { it.copy(exercises = value) }
                 }
             }
-            if (editing || drafts.size > 1) {
-                TextButton(enabled = !busy, onClick = {
-                    drafts = drafts.filterIndexed { i, _ -> i != index }
-                    onEdit()
-                }) {
-                    Text("Убрать занятие")
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                TextButton(enabled = enabled && draft.lessons.size < programLessonLimit,
+                    onClick = { picker = ChooseProgramDate.Copy(index) }) { Text("Копировать") }
+                if (!locked && (editing || draft.lessons.size > 1)) {
+                    TextButton(enabled = enabled, onClick = {
+                        draft.lessons = draft.lessons.filterIndexed { i, _ -> i != index }
+                        error = null
+                    }) { Text("Убрать") }
                 }
             }
         }
     }
     OutlinedButton(modifier = Modifier.fillMaxWidth(),
-        enabled = !busy && drafts.size < 60, onClick = {
-            drafts = drafts + LessonDraft("", "", "")
-            onEdit()
-        }) {
+        enabled = enabled && draft.lessons.size < programLessonLimit, onClick = { picker = ChooseProgramDate.Add }) {
         Text("Добавить занятие")
     }
     if (editing) Row(verticalAlignment = Alignment.CenterVertically) {
-        Checkbox(confirm, { confirm = it }, enabled = !busy)
+        Checkbox(confirm, { confirm = it }, enabled = enabled)
         Text("Подтверждаю правки в уже начатых занятиях")
     }
+    if (overLimit) StatusMessage("В программе помещается до $programLessonLimit занятий.", error = true)
     error?.let { StatusMessage(it, error = true) }
-    PrimaryAction(button, enabled = !busy) {
-        val lessons = drafts.map { draft ->
-            Lesson(draft.date.trim(), draft.title.trim(), draft.exercises.lines().map(String::trim)
-                .filter(String::isNotEmpty), draft.rest, draft.required)
-        }
+    PrimaryAction(button, enabled = enabled && !conflict && missingStarted.isEmpty() && !overLimit) {
+        val lessons = draft.lessons.map(LessonDraft::lesson)
         error = when {
-            lessons.any { !Regex("\\d{4}-\\d{2}-\\d{2}").matches(it.date) || it.date < today } ->
-                "Укажи дату каждого занятия начиная с ${today}."
+            lessons.any { programDate(it.date)?.let(calendar::allows) != true } ->
+                "Укажи дату каждого занятия с ${formatDate(today)} по ${formatDate(calendar.last.toString())}."
             lessons.map { it.date }.distinct().size != lessons.size -> "У занятий должны быть разные даты."
             lessons.any { !it.rest && (it.title.isBlank() || it.ex.isEmpty()) } -> "Добавь названия и упражнения."
             else -> null
@@ -619,33 +1075,18 @@ private fun ProgramForm(
     }
 }
 
-private class ReportDraft(row: Record) {
-    private var savedFields = fieldsFrom(row)
-    private var savedNote = row.note
-    private var savedPhotos = row.images
-    private var savedRevision = row.rev
-    var fields by mutableStateOf(savedFields)
-    var note by mutableStateOf(savedNote)
-    var photos by mutableStateOf(savedPhotos)
-    var error by mutableStateOf<String?>(null)
-    val edited: Boolean get() = fields != savedFields || note != savedNote || photos != savedPhotos
-
-    fun revisionFor(row: Record): Int =
-        if (fieldsFrom(row) == savedFields && row.note == savedNote && row.images == savedPhotos) row.rev
-        else savedRevision
-
-    fun accept(row: Record) {
-        savedFields = fieldsFrom(row)
-        savedNote = row.note
-        savedPhotos = row.images
-        savedRevision = row.rev
-        fields = savedFields
-        note = savedNote
-        photos = savedPhotos
+@Composable
+private fun DraftStatus(draft: LocalDraft<*>, retryStorage: () -> Unit) {
+    val pending = draft.snapshot
+    when {
+        draft.storageError -> {
+            StatusMessage("Не удалось обновить черновик на устройстве.", error = true)
+            TextButton(onClick = retryStorage) { Text("Повторить сохранение") }
+        }
+        pending != null -> MutedText(
+            if (pending == draft.storedSnapshot) "Черновик сохранён на устройстве" else "Сохраняю черновик…"
+        )
     }
-
-    private fun fieldsFrom(row: Record): List<String> =
-        List(4) { row.values?.getOrNull(it)?.toString()?.removeSuffix(".0") ?: "" }
 }
 
 @Composable
@@ -657,6 +1098,7 @@ private fun ReportForm(
     pickPhoto: () -> Unit,
     photo: PhotoImport?,
     photoConsumed: () -> Unit,
+    retryStorage: () -> Unit,
     send: (List<Double?>, String, List<String>) -> Unit,
 ) {
     LaunchedEffect(photo) {
@@ -666,10 +1108,19 @@ private fun ReportForm(
             photoConsumed()
         }
     }
+    DraftStatus(draft, retryStorage)
     if (row.reply.isNotBlank()) Panel(highlighted = true) {
         Heading("Ответ тренера")
         Text(row.reply, style = MaterialTheme.typography.bodyLarge)
-    } else if (row.sent > 0) StatusMessage("Отчёт отправлен.")
+    } else if (row.sent > 0) {
+        val previous = row.previousReply
+        if (previous == null) StatusMessage("Отчёт отправлен.")
+        else Panel(highlighted = true) {
+            Heading("Исправление ждёт проверки")
+            MutedText("Ответ тренера на предыдущую версию")
+            Text(previous)
+        }
+    }
     Panel {
         Heading("Снимки питания")
         if (draft.photos.isEmpty()) MutedText("Можно приложить до четырёх снимков дневника питания.")
@@ -717,15 +1168,24 @@ private fun ReportForm(
     }
 }
 
-private data class ReplyDraft(val text: String, val saved: String, val reportSent: Long, val revision: Int)
+private data class ReplyDraft(val text: String, val saved: String, val reportSent: Long)
 
 @Composable
-private fun ReviewForm(row: Record, busy: Boolean, api: TempoApi, send: (String, Int) -> Unit) {
+private fun ReviewForm(row: Record, busy: Boolean, api: TempoApi, fromQueue: Boolean, send: (String, Int) -> Unit) {
+    val focus = LocalFocusManager.current
     var replyDraft by remember { mutableStateOf<ReplyDraft?>(null) }
     val reply = replyDraft?.text ?: row.reply
-    LaunchedEffect(row.reply) { if (replyDraft?.text == row.reply) replyDraft = null }
+    val changed = replyDraft?.let { it.saved != row.reply || it.reportSent != row.sent } == true
+    LaunchedEffect(row.reply) {
+        if (row.reply.isNotBlank() && replyDraft?.text?.trim() == row.reply) replyDraft = null
+    }
     Panel {
         Heading("Отчёт клиента")
+        if (row.reply.isBlank()) row.previousReply?.let {
+            MutedText("Исправлен после ответа тренера")
+            MutedText("Предыдущий ответ")
+            Text(it)
+        }
         for (start in listOf(0, 2)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 for (index in start..start + 1) {
@@ -742,13 +1202,18 @@ private fun ReviewForm(row: Record, busy: Boolean, api: TempoApi, send: (String,
     }
     Field("Ответ клиенту", reply, !busy, multiline = true) { text ->
         replyDraft = if (text == row.reply) null
-        else replyDraft?.copy(text = text) ?: ReplyDraft(text, row.reply, row.sent, row.rev)
+        else replyDraft?.copy(text = text) ?: ReplyDraft(text, row.reply, row.sent)
     }
-    PrimaryAction("Отправить ответ", !busy && reply.isNotBlank()) {
-        val saved = replyDraft
-        val revision = if (saved != null && (saved.saved != row.reply || saved.reportSent != row.sent)) saved.revision
-        else row.rev
-        send(reply, revision)
+    if (changed) {
+        StatusMessage("Отчёт или ответ изменился. Твой текст сохранён в поле. Сверь его с новой версией.")
+        TextButton(onClick = { replyDraft = ReplyDraft(reply, row.reply, row.sent) }, enabled = !busy) {
+            Text("Сверил, продолжить с этим ответом")
+        }
+    }
+    PrimaryAction(if (fromQueue) "Ответить и перейти дальше" else "Отправить ответ",
+        !busy && !changed && reply.isNotBlank() && reply.trim() != row.reply) {
+        focus.clearFocus()
+        send(reply, row.rev)
     }
 }
 

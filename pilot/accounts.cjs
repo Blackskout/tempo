@@ -104,7 +104,8 @@ function accounts(app, {db, store, origin, local, customerURL, cookie, services}
    const window=programWindow()
    const sessions=req.body?.sessions===undefined?null:validateSessions(req.body.sessions,window)
    if(sessions?.size===0)fail('Добавь хотя бы одно занятие')
-   const code=token(),key=hash(code),url=customerURL(req)+'/#'+code
+   const code=token(),key=hash(code)
+   const url=customerURL(req)+(yandexOnly&&req.body?.mobile===true?'/join#':'/#')+code
    const qr=await QR.toDataURL(url,{width:280})
    if(session.user(req.sid)?.id!==req.user.id)fail('Войди заново',401)
    // An invitation that includes today's training cannot carry it into the next Moscow day.

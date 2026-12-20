@@ -18,7 +18,7 @@ async function fixture(){
     async exchange({code}){return code}
   }
   app.use(express.static(__dirname+'/public'))
-  accounts(app,{db,local:base,origin:()=>base,customerURL:()=>base,cookie:'tempo',services:{base,yandexOnly:true,yandex}})
+  accounts(app,{db,store,local:base,origin:()=>base,customerURL:()=>base,cookie:'tempo',services:{base,yandexOnly:true,yandex}})
   require('./routes.cjs').routes(app,{db,store})
   app.use((err,req,res,next)=>res.status(err.codeStatus||500).json({error:err.message}))
   return {base,db,yandex,close(){server.close();db.close()}}

@@ -8,8 +8,13 @@ import UIKit
 @main
 struct TempoMobileApp: App {
     @State private var host = TempoHost(
+        serverHost: Bundle.main.object(forInfoDictionaryKey: "TempoServerHost") as? String ?? "",
+        showcase: (Bundle.main.object(forInfoDictionaryKey: "TempoShowcase") as? String) == "YES",
         readSession: SessionKeychain.read,
-        writeSession: { origin, token in KotlinBoolean(value: SessionKeychain.write(origin, token)) }
+        writeSession: { origin, token in KotlinBoolean(value: SessionKeychain.write(origin, token)) },
+        readDraft: ReportDraftFiles.read,
+        writeDraft: { name, text in KotlinBoolean(value: ReportDraftFiles.write(name, text)) },
+        listDrafts: ReportDraftFiles.names
     )
     @State private var showPhotos = false
     @State private var photo: PhotosPickerItem?
@@ -21,7 +26,7 @@ struct TempoMobileApp: App {
                 .ignoresSafeArea(.all)
                 .preferredColorScheme(.dark)
                 .onAppear { host.setPhotoPicker { showPhotos = true } }
-                .onOpenURL { host.openInvite(url: $0.absoluteString) }
+                .onOpenURL { host.openLink(url: $0.absoluteString) }
                 .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .images)
                 .onChange(of: photo) { item in
                     guard let item else { return }
@@ -31,6 +36,59 @@ struct TempoMobileApp: App {
                         photo = nil
                     }
                 }
+        }
+    }
+}
+
+private enum ReportDraftFiles {
+    static func names() -> String? {
+        do {
+            return try FileManager.default.contentsOfDirectory(atPath: directory().path).joined(separator: "\n")
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return ""
+        } catch {
+            return nil
+        }
+    }
+
+    private static func directory() throws -> URL {
+        try FileManager.default.url(
+            for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: false
+        ).appendingPathComponent("ReportDrafts", isDirectory: true)
+    }
+
+    static func read(_ name: String) -> String? {
+        do {
+            let file = try directory().appendingPathComponent(name)
+            return try String(contentsOf: file, encoding: .utf8)
+        } catch CocoaError.fileReadNoSuchFile, CocoaError.fileNoSuchFile {
+            return nil
+        } catch {
+            // An empty document signals a read error to the Kotlin decoder.
+            return ""
+        }
+    }
+
+    static func write(_ name: String, _ text: String?) -> Bool {
+        do {
+            var folder = try directory()
+            let file = folder.appendingPathComponent(name)
+            if let text {
+                try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+                var values = URLResourceValues()
+                values.isExcludedFromBackup = true
+                try folder.setResourceValues(values)
+                try Data(text.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
+            } else {
+                do {
+                    try FileManager.default.removeItem(at: file)
+                } catch CocoaError.fileNoSuchFile {
+                    return true
+                }
+            }
+            return true
+        } catch {
+            return false
         }
     }
 }

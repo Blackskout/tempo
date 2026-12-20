@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Приглашение в ТЕМП</title>
+  <link rel="stylesheet" href="/mobile-entry.css">
+  <script defer src="/mobile-join.js"></script>
+</head>
+<body>
+  <main>
+    <p class="brand">ТЕМП</p>
+    <h1>Приглашение от тренера</h1>
+    <p>Если ссылка открылась в браузере, скопируй её. В приложении ТЕМП нажми «У меня есть приглашение» и вставь ссылку.</p>
+    <div id="invite" hidden>
+      <label for="link">Ссылка приглашения</label>
+      <input id="link" readonly spellcheck="false">
+      <button id="copy" type="button">Скопировать ссылку</button>
+    </div>
+    <p id="status" role="status"></p>
+    <noscript>Скопируй ссылку из адресной строки целиком.</noscript>
+  </main>
+</body>
+</html>

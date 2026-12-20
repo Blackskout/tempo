@@ -24,9 +24,10 @@ import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.tempo.pilot.BuildConfig
 
 class MainActivity : ComponentActivity() {
-    private var invitation by mutableStateOf<String?>(null)
+    private var incomingLink by mutableStateOf<IncomingLink?>(null)
     private var photo by mutableStateOf<PhotoImport?>(null)
     private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) lifecycleScope.launch {
@@ -39,21 +40,25 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        invitation = intent?.dataString
+        if (savedInstanceState == null) incomingLink = intent?.dataString?.let(::IncomingLink)
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
-        val sessionStore = AndroidSessionStore(applicationContext)
+        val origin = if (BuildConfig.TEMPO_SHOWCASE) showcaseOrigin else
+            configuredOrigin(BuildConfig.TEMPO_HOST.takeIf(String::isNotEmpty)?.let { "https://$it" })
+        val sessionStore = AndroidSessionStore(applicationContext, origin)
+        val draftFiles = AndroidReportDraftFiles(applicationContext)
+        val draftStorage = DraftStorage(draftFiles::read, draftFiles::write, draftFiles::names)
         setContent {
-            TempoApp(invitation, ::share, { photoPicker.launch("image/*") }, photo, { photo = null }, sessionStore)
+            TempoApp(origin, incomingLink, ::share, { photoPicker.launch("image/*") }, photo, { photo = null }, sessionStore, draftStorage)
         }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        invitation = intent.dataString
+        incomingLink = intent.dataString?.let(::IncomingLink)
     }
 
     private fun share(message: String) {

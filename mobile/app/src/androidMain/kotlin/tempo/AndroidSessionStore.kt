@@ -12,18 +12,18 @@ import javax.crypto.spec.GCMParameterSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-internal class AndroidSessionStore(context: Context) : SessionStore {
+internal class AndroidSessionStore(context: Context, private val origin: String) : SessionStore {
     private val preferences = context.getSharedPreferences("tempo_sessions", Context.MODE_PRIVATE)
 
     override suspend fun read(): String? = withContext(Dispatchers.IO) {
         runCatching {
-            val saved = preferences.getString(pilotOrigin, null) ?: return@runCatching null
+            val saved = preferences.getString(origin, null) ?: return@runCatching null
             val sealed = Base64.decode(saved, Base64.NO_WRAP)
             if (sealed.size <= ivSize) return@runCatching null
             val key = keyStore().getKey(keyAlias, null) as? SecretKey ?: return@runCatching null
             val cipher = Cipher.getInstance(transformation)
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, sealed, 0, ivSize))
-            cipher.updateAAD(pilotOrigin.encodeToByteArray())
+            cipher.updateAAD(origin.encodeToByteArray())
             cipher.doFinal(sealed, ivSize, sealed.size - ivSize).decodeToString()
         }.getOrNull()
     }
@@ -31,7 +31,7 @@ internal class AndroidSessionStore(context: Context) : SessionStore {
     override suspend fun write(token: String?): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             if (token == null) {
-                if (!preferences.edit().remove(pilotOrigin).commit()) {
+                if (!preferences.edit().remove(origin).commit()) {
                     // If the file cannot be updated, invalidate the old ciphertext.
                     keyStore().deleteEntry(keyAlias)
                 }
@@ -40,9 +40,9 @@ internal class AndroidSessionStore(context: Context) : SessionStore {
             val cipher = Cipher.getInstance(transformation)
             cipher.init(Cipher.ENCRYPT_MODE, encryptionKey())
             check(cipher.iv.size == ivSize)
-            cipher.updateAAD(pilotOrigin.encodeToByteArray())
+            cipher.updateAAD(origin.encodeToByteArray())
             val sealed = cipher.iv + cipher.doFinal(token.encodeToByteArray())
-            preferences.edit().putString(pilotOrigin, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
+            preferences.edit().putString(origin, Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
         }.getOrDefault(false)
     }
 

@@ -84,3 +84,58 @@ test('Missing link prevents switching, expiry is checked again after OAuth',asyn
  db.exec("INSERT INTO users(name,coach) VALUES('Лена',1)")
  assert.throws(()=>require('./entry.cjs').checkReady(db),/Яндекс ID/)
 })
+test('Mobile invitation assigns a program only when the initiating app completes sign-in',async t=>{
+ const {base,db,yandex,send,coach}=await start(t)
+ const date=require('./common.cjs').day()
+ const sessions=[{date,title:'Тренировка A',ex:['Приседания']}]
+ const invite=(await send('/invite',{sessions,mobile:true},coach)).json
+ assert.match(invite.url,/\/join#[a-f0-9]{64}$/)
+ const code=invite.url.split('#')[1]
+ const {json}=await send('/entry/mobile/start',{mode:'join',code,name:'Маша',remember:true})
+ assert.match(json.key,/^[a-f0-9]{64}$/)
+ assert.ok(!json.url.includes(json.key))
+ await send('/entry/mobile/claim',{key:json.key},'',202)
+ yandex.subject='201'
+ const browser=await send(json.url,null,coach,303)
+ assert.ok(browser.cookie.startsWith('tempo_entry='))
+ await send(json.url,null,'',410)
+ const callback=await send(browser.to,null,browser.cookie+'; '+coach,303)
+ assert.equal(callback.to,'/entry/mobile/return')
+ assert.ok(!callback.cookie?.startsWith('tempo='))
+ assert.equal(db.prepare('SELECT count(*) AS n FROM users').get().n,1)
+ const page=await fetch(base+callback.to)
+ assert.match(await page.text(),/ru\.tempo\.pilot:\/\/entry\/return/)
+ await send('/entry/mobile/claim',{key:token()},'',410)
+ const client=(await send('/entry/mobile/claim',{key:json.key})).cookie
+ const state=(await send('/state',null,client)).json
+ assert.equal(state.u.name,'Маша')
+ assert.equal(state.u.coach,1)
+ assert.deepEqual((await send('/program/'+state.u.id,null,client)).json.sessions[0].ex,['Приседания'])
+ await send('/entry/mobile/claim',{key:json.key},'',410)
+ await send('/entry/preview',{code},'',400)
+})
+test('Mobile login can be denied safely and an expired invitation stays unusable after browser approval',async t=>{
+ const {db,yandex,send,coach}=await start(t)
+ const {json}=await send('/entry/mobile/start',{mode:'login'})
+ const browser=await send(json.url,null,'',303)
+ await send(browser.to,null,'',303)
+ await send('/entry/mobile/claim',{key:json.key},'',202)
+ const rejected=new URL(browser.to)
+ rejected.searchParams.delete('code')
+ rejected.searchParams.set('error','access_denied')
+ await send(rejected.href,null,browser.cookie,303)
+ await send('/entry/mobile/claim',{key:json.key},'',409)
+ const code=(await send('/invite',{},coach)).json.url.split('#')[1]
+ const join=(await send('/entry/mobile/start',{mode:'join',code,name:'Ира'})).json
+ yandex.subject='202'
+ const browserJoin=await send(join.url,null,'',303)
+ await send(browserJoin.to,null,browserJoin.cookie,303)
+ db.exec('UPDATE invites SET expires=0')
+ await send('/entry/mobile/claim',{key:join.key},'',409)
+ assert.equal(db.prepare('SELECT count(*) AS n FROM users').get().n,1)
+ const retry=(await send('/entry/mobile/start',{mode:'login'})).json
+ yandex.subject='101'
+ const browserRetry=await send(retry.url,null,'',303)
+ await send(browserRetry.to,null,browserRetry.cookie,303)
+ await send('/state',null,(await send('/entry/mobile/claim',{key:retry.key})).cookie)
+})

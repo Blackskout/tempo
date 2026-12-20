@@ -10,20 +10,31 @@ import org.jetbrains.skia.Image
 import platform.UIKit.UIActivityViewController
 import platform.UIKit.UIViewController
 
-class TempoHost(readSession: (String) -> String?, writeSession: (String, String?) -> Boolean) {
-    private var invitation by mutableStateOf<String?>(null)
+class TempoHost(
+    serverHost: String,
+    showcase: Boolean,
+    readSession: (String) -> String?,
+    writeSession: (String, String?) -> Boolean,
+    readDraft: (String) -> String?,
+    writeDraft: (String, String?) -> Boolean,
+    listDrafts: () -> String?,
+) {
+    private val origin = if (showcase) showcaseOrigin else
+        configuredOrigin(serverHost.takeIf(String::isNotEmpty)?.let { "https://$it" })
+    private var incomingLink by mutableStateOf<IncomingLink?>(null)
     private var photo by mutableStateOf<PhotoImport?>(null)
     private var requestPhoto: (() -> Unit)? = null
     private val sessionStore = object : SessionStore {
-        override suspend fun read(): String? = readSession(pilotOrigin)
-        override suspend fun write(token: String?): Boolean = writeSession(pilotOrigin, token)
+        override suspend fun read(): String? = readSession(origin)
+        override suspend fun write(token: String?): Boolean = writeSession(origin, token)
     }
+    private val draftStorage = DraftStorage(readDraft, writeDraft, listDrafts)
     val controller: UIViewController = ComposeUIViewController {
-        TempoApp(invitation, ::share, { requestPhoto?.invoke() }, photo, { photo = null }, sessionStore)
+        TempoApp(origin, incomingLink, ::share, { requestPhoto?.invoke() }, photo, { photo = null }, sessionStore, draftStorage)
     }
 
-    fun openInvite(url: String) {
-        invitation = url
+    fun openLink(url: String) {
+        incomingLink = IncomingLink(url)
     }
 
     fun setPhotoPicker(open: () -> Unit) {

@@ -85,6 +85,9 @@
                 PRODUCT_NAME = Tempo;
                 SWIFT_VERSION = 5.0;
                 TARGETED_DEVICE_FAMILY = 1;
+                TEMPO_DISPLAY_NAME = "ТЕМП";
+                TEMPO_ENTRY_SCHEME = ru.tempo.pilot;
+                TEMPO_INVITE_SCHEME = tempo;
             };
             name = Debug;
         };
@@ -102,6 +105,9 @@
                 PRODUCT_NAME = Tempo;
                 SWIFT_VERSION = 5.0;
                 TARGETED_DEVICE_FAMILY = 1;
+                TEMPO_DISPLAY_NAME = "ТЕМП";
+                TEMPO_ENTRY_SCHEME = ru.tempo.pilot;
+                TEMPO_INVITE_SCHEME = tempo;
             };
             name = Release;
         };
