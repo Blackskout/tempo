@@ -30,6 +30,28 @@ class ProgramScheduleTest {
     }
 
     @Test
+    fun importedLessonsReplaceOnlyTheInitialPlaceholderAndSurviveDraftRestore() {
+        val upper = squats.copy(date = "", title = "Верх")
+        val lower = squats.copy(date = "", title = "Низ")
+        val program = ProgramDraft(today, null)
+        assertEquals(ProgramImportResult.Added, program.appendImported(listOf(squats, upper)))
+        assertEquals(ProgramImportResult.Added, program.appendImported(listOf(lower)))
+        assertEquals(listOf(squats, upper, lower), program.lessons)
+        val restored = ProgramDraft(today, null, checkNotNull(program.snapshot))
+        assertEquals(program.lessons, restored.lessons)
+    }
+
+    @Test
+    fun oneOccupiedImportDateLeavesTheEntireDraftUntouched() {
+        val program = draft(squats)
+        val later = squats.copy(date = "2026-12-30", title = "Верх")
+        val collision = squats.copy(title = "Новые ноги")
+        assertEquals(ProgramImportResult.Occupied, program.appendImported(listOf(later, collision)))
+        assertEquals(ProgramImportResult.Occupied, program.appendImported(listOf(later, later.copy(title = "Новый верх"))))
+        assertEquals(listOf(squats), program.lessons)
+    }
+
+    @Test
     fun copiesAndMovesKeepTheExerciseText() {
         val program = draft(squats)
         assertEquals(ScheduleResult.Applied, program.scheduleLesson(0, "2027-01-02", dates, copy = true))

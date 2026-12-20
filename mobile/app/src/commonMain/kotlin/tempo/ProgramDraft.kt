@@ -22,6 +22,8 @@ internal data class LessonDraft(
 @Serializable
 internal data class ProgramDraftSnapshot(val lessons: List<LessonDraft>, val baseStamp: String?)
 
+internal enum class ProgramImportResult { Added, Occupied, LessonLimit }
+
 internal class ProgramDraft(today: String, program: Program?, stored: ProgramDraftSnapshot? = null) :
     LocalDraft<ProgramDraftSnapshot> {
     private var baseline by mutableStateOf(program?.toDrafts() ?: listOf(LessonDraft(today, "", "")))
@@ -37,6 +39,21 @@ internal class ProgramDraft(today: String, program: Program?, stored: ProgramDra
         get() = if (!awaitingRefresh && lessons != baseline) ProgramDraftSnapshot(lessons, baseStamp) else null
 
     fun conflictsWith(program: Program): Boolean = snapshot != null && baseStamp != program.stamp
+
+    fun appendImported(imported: List<LessonDraft>): ProgramImportResult {
+        val initialLesson = baseline.singleOrNull()
+        val onlyPlaceholder = baseStamp == null && lessons == baseline &&
+            initialLesson != null && initialLesson.title.isEmpty() && initialLesson.exercises.isEmpty()
+        val existing = if (onlyPlaceholder) emptyList() else lessons
+        if (existing.size + imported.size > programLessonLimit) return ProgramImportResult.LessonLimit
+        val dates = imported.map(LessonDraft::date).filter(String::isNotEmpty)
+        val uniqueDates = dates.toSet()
+        if (uniqueDates.size != dates.size || existing.any { it.date in uniqueDates }) {
+            return ProgramImportResult.Occupied
+        }
+        lessons = existing + imported
+        return ProgramImportResult.Added
+    }
 
     fun scheduleLesson(
         index: Int?,

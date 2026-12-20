@@ -1071,6 +1071,10 @@ private fun ProgramForm(
             }
         }
     }
+    if (!editing) ProgramImportPanel(calendar, draft, enabled) {
+        error = null
+        scheduleError = null
+    }
     OutlinedButton(modifier = Modifier.fillMaxWidth(),
         enabled = enabled && draft.lessons.size in 1 until programLessonLimit && draft.lessons.any { programDate(it.date) != null },
         onClick = { picker = ChooseProgramDate.RepeatWeek }) { Text("Повторить неделю") }
