@@ -55,6 +55,29 @@ class ProgramTextImportTest {
     }
 
     @Test
+    fun importsTelegramHeadingsWithSpacedHyphensAndDashes() {
+        val text = "Завтра - Ноги\nПрисед\n\nСегодня – Спина\nТяга\n\n" +
+            "2026-12-30 — Плечи\nЖим\n\n31.12.2026: Руки\nСгибания"
+        assertEquals(
+            listOf(
+                LessonDraft("2026-12-29", "Ноги", "Присед"),
+                LessonDraft("2026-12-28", "Спина", "Тяга"),
+                LessonDraft("2026-12-30", "Плечи", "Жим"),
+                LessonDraft("2026-12-31", "Руки", "Сгибания"),
+            ),
+            assertIs<ProgramTextImport.Ready>(parseProgramText(text, calendar)).lessons,
+        )
+    }
+
+    @Test
+    fun keepsDashesInTitlesWithoutADateSeparator() {
+        for (title in listOf("День 1 - Ноги", "Верх – Спина", "Сегодня-Спина", "Завтра–Ноги")) {
+            val result = parseProgramText("$title\nТяга", calendar)
+            assertEquals(LessonDraft("", title, "Тяга"), assertIs<ProgramTextImport.Ready>(result).lessons.single())
+        }
+    }
+
+    @Test
     fun recognizesExplicitDatesAndRelativeDayForms() {
         val headings = listOf(
             "2027-01-03 · Ноги · Вариант А",
@@ -71,6 +94,8 @@ class ProgramTextImportTest {
 
     @Test
     fun rejectsInvalidDatesAtTheRelevantBlock() {
+        assertInvalid("2027-02-29 - Ноги\nПрисед", "Занятие 1", "Проверь дату")
+        assertInvalid("Через -1 день – Спина\nТяга", "Занятие 1", "Проверь дату")
         for (date in listOf("2027-02-29", "29.02.2027", "2027-1-02", "Через -1 день", "Через пару дней")) {
             assertInvalid("День 1\nЖим\n\n$date · Ноги\nПрисед", "Занятие 2", "Проверь дату")
         }
