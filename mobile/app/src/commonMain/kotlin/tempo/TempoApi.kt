@@ -38,6 +38,7 @@ internal data class Record(
     val reply: String = "",
     val sent: Long = 0,
     val history: List<ReportHistoryEntry> = emptyList(),
+    val title: String = "",
 ) {
     val previousReply: String?
         get() = history.firstNotNullOfOrNull { it.reply?.takeIf(String::isNotBlank) }
@@ -132,8 +133,14 @@ internal data class Save(
     val note: String = "",
     val images: List<String> = emptyList(),
     val reply: String = "",
-    val i: Int = 0,
+    val marks: List<ExerciseChange> = emptyList(),
 )
+
+@Serializable
+internal data class ExerciseChange(val i: Int, val done: Boolean)
+
+@Serializable
+internal data class SavedExerciseMarks(val rev: Int, val done: List<Int>)
 
 @Serializable
 private data class Failure(val error: String, val code: String? = null)
@@ -220,6 +227,9 @@ internal class TempoApi(private val origin: String, initialToken: String? = null
         json.decodeFromString(post("/invite", Invitation(lessons)))
 
     suspend fun save(change: Save): Int = json.decodeFromString<SavedRecord>(post("/save", change)).rev
+
+    suspend fun saveExerciseMarks(change: Save): SavedExerciseMarks =
+        json.decodeFromString(post("/save", change))
 
     suspend fun logout() { post("/logout", emptyMap<String, String>()) }
 

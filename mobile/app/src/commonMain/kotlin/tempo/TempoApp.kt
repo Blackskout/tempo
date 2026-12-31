@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
@@ -50,6 +51,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -116,6 +119,10 @@ internal fun TempoApp(
 
     var photoTarget by remember { mutableStateOf<ReportPhotoTarget?>(null) }
     var nextPhotoRequest by remember { mutableStateOf(0) }
+    var exerciseMark by remember { mutableStateOf<ExerciseMark?>(null) }
+    var markingExercise by remember { mutableStateOf(false) }
+    var exerciseError by remember { mutableStateOf<String?>(null) }
+    var exerciseWarning by remember { mutableStateOf<String?>(null) }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(lifecycle) {
@@ -145,6 +152,10 @@ internal fun TempoApp(
         authoring = false
         invite = null
         photoTarget = null
+        exerciseMark = null
+        markingExercise = false
+        exerciseError = null
+        exerciseWarning = null
         refreshPending = false
         refreshError = null
         photoConsumed()
@@ -202,6 +213,58 @@ internal fun TempoApp(
         val updated = api.state(day)
         if (updated.u.coach != null) program = api.program(updated.u.id)
         state = updated
+    }
+
+    fun pendingExerciseRequest(mark: ExerciseMark): Save? {
+        val latest = checkNotNull(state)
+        val request = mark.request(latest, program)
+        if (request == null) {
+            exerciseMark = null
+            exerciseWarning = "Занятие изменилось. Проверь актуальные отметки."
+            return null
+        }
+        if (mark.applied(latest)) {
+            exerciseMark = null
+            return null
+        }
+        return request
+    }
+
+    fun markExercise(mark: ExerciseMark, retry: Boolean) {
+        run {
+            exerciseMark = mark
+            markingExercise = true
+            exerciseError = null
+            exerciseWarning = null
+            try {
+                if (retry) refresh()
+                val request = pendingExerciseRequest(mark) ?: return@run
+                val saved = try {
+                    api.saveExerciseMarks(request)
+                } catch (e: ApiFailure) {
+                    if (e.status != 409) throw e
+                    refresh()
+                    if (pendingExerciseRequest(mark) != null) {
+                        exerciseError = "Отметки обновились. Можно повторить."
+                    }
+                    return@run
+                }
+                val latest = checkNotNull(state)
+                state = latest.copy(rows = latest.rows.map {
+                    if (it.id == request.id) it.copy(rev = saved.rev, done = saved.done) else it
+                })
+                exerciseMark = null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: ApiFailure) {
+                if (e.status == 401) throw e
+                exerciseError = e.message
+            } catch (_: Exception) {
+                exerciseError = "Не удалось подтвердить отметку. Проверь связь и повтори."
+            } finally {
+                markingExercise = false
+            }
+        }
     }
 
     suspend fun enterCabinet() {
@@ -740,10 +803,23 @@ internal fun TempoApp(
                             }
                             !coach && tab == TempoTab.Program -> {
                                 PageTitle("Программа", "Кабинет клиента")
-                                ClientProgram(program?.sessions.orEmpty(), current, busy) { row, index ->
-                                    run {
-                                        api.save(Save("tick", row.id, current.d, row.rev, i = index))
-                                        refresh()
+                                val pending = exerciseMark?.takeIf { it.request(current, program) != null }
+                                val warning = exerciseWarning ?: if (exerciseMark != null && pending == null) {
+                                    "Занятие изменилось. Проверь актуальные отметки."
+                                } else null
+                                warning?.let { StatusMessage(it) }
+                                ClientProgram(
+                                    program?.sessions.orEmpty(), current, busy, pending?.change?.i,
+                                    markingExercise, exerciseError, retry = {
+                                        pending?.let { markExercise(it, retry = true) }
+                                    },
+                                ) { index, done ->
+                                    if (pending != null && pending.change.i == index && exerciseError != null) {
+                                        markExercise(pending, retry = true)
+                                    } else {
+                                        ExerciseMark.forExercise(current, program, index, done)?.let {
+                                            markExercise(it, retry = false)
+                                        }
                                     }
                                 }
                             }
@@ -1092,7 +1168,16 @@ private fun ListEntry(title: String, subtitle: String?, enabled: Boolean, open: 
 }
 
 @Composable
-private fun ClientProgram(lessons: List<Lesson>, current: State, busy: Boolean, tick: (Record, Int) -> Unit) {
+private fun ClientProgram(
+    lessons: List<Lesson>,
+    current: State,
+    busy: Boolean,
+    pendingIndex: Int?,
+    sending: Boolean,
+    error: String?,
+    retry: () -> Unit,
+    mark: (Int, Boolean) -> Unit,
+) {
     if (lessons.isEmpty()) {
         Panel { MutedText("Тренер пока не назначил занятий.") }
         return
@@ -1113,10 +1198,24 @@ private fun ClientProgram(lessons: List<Lesson>, current: State, busy: Boolean, 
                     modifier = Modifier.fillMaxWidth(),
                 )
                 lesson.ex.forEachIndexed { index, exercise ->
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Checkbox(index in row.done, { tick(row, index) }, enabled = !busy,
-                            modifier = Modifier.padding(end = 4.dp))
+                    val done = index in row.done
+                    val available = !busy && lesson.title == row.title && lesson.ex == row.ex
+                    Row(
+                        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                            .semantics { stateDescription = if (done) "Выполнено" else "Не выполнено" }
+                            .toggleable(done, enabled = available, role = Role.Checkbox) { mark(index, it) },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Checkbox(done, onCheckedChange = null, enabled = available)
                         Text(exercise, style = MaterialTheme.typography.bodyLarge)
+                    }
+                    if (pendingIndex == index) {
+                        if (sending) MutedText("Сохраняем отметку…")
+                        else if (error != null) {
+                            StatusMessage(error, error = true)
+                            TextButton(onClick = retry, enabled = !busy) { Text("Повторить") }
+                        }
                     }
                 }
             } else lesson.ex.forEach { Text(it, style = MaterialTheme.typography.bodyLarge) }
