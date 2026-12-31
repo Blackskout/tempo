@@ -61,6 +61,31 @@ test('Previous days, enrollment, queue visibility and corrections',async t=>{
  assert.deepEqual((await call(1)).queue,[])
 })
 
+test('An identical answered report preserves the row, reply activity and queue',async t=>{
+ const {call,db,store,save}=await fixture(t)
+ db.prepare('UPDATE enrolment SET since=? WHERE uid=2').run(yesterday)
+ for(const date of [yesterday,day()]){
+  const images=[...photo.images,'data:image/jpeg;base64,/9j/0P/Z']
+  await save(2,{...photo,day:date,images})
+  await save(1,{action:'reply',reply:'Учебный ответ',day:date})
+  const before=store.load(2,date)
+  const coach=await call(1)
+  const activity=db.prepare('SELECT answered FROM reply_activity WHERE uid=2 AND day=?').get(date)
+  const retry={...photo,day:date,images:before.images,note:'  Фото  '}
+  await save(2,{...retry,rev:before.rev-1},409)
+  await save(2,{...retry,images:[before.images[0],before.images[0]]},400)
+  assert.deepEqual(await save(2,retry),{rev:before.rev})
+  assert.deepEqual(store.load(2,date),before)
+  assert.deepEqual(db.prepare('SELECT answered FROM reply_activity WHERE uid=2 AND day=?').get(date),activity)
+  assert.deepEqual(await call(1),coach)
+  await save(2,{...retry,images:[...before.images].reverse()})
+  assert.equal(store.load(2,date).rev,before.rev+1)
+  assert.equal(store.load(2,date).reply,'')
+  assert.ok((await call(1)).queue.some(row=>row.day===date))
+  await save(1,{action:'reply',reply:'Второй ответ',day:date})
+ }
+})
+
 test('Exercise batches apply final states atomically and reject stale revisions',async t=>{
  const {call,save}=await fixture(t)
  await save(1,{action:'plan',title:'Тренировка',ex:['Жим','Тяга'],goal:[2000,110,60,220]})

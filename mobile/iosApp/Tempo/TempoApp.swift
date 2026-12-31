@@ -4,6 +4,7 @@ import Security
 import SwiftUI
 import TempoShared
 import UIKit
+import UniformTypeIdentifiers
 
 @main
 struct TempoMobileApp: App {
@@ -16,8 +17,7 @@ struct TempoMobileApp: App {
         writeDraft: { name, text in KotlinBoolean(value: ReportDraftFiles.write(name, text)) },
         listDrafts: ReportDraftFiles.names
     )
-    @State private var showPhotos = false
-    @State private var photo: PhotosPickerItem?
+    @State private var photoRequest: ReportPhotoRequest?
 
     var body: some Scene {
         WindowGroup {
@@ -25,17 +25,66 @@ struct TempoMobileApp: App {
                 // Compose applies system and keyboard insets inside the hosted view.
                 .ignoresSafeArea(.all)
                 .preferredColorScheme(.dark)
-                .onAppear { host.setPhotoPicker { showPhotos = true } }
-                .onOpenURL { host.openLink(url: $0.absoluteString) }
-                .photosPicker(isPresented: $showPhotos, selection: $photo, matching: .images)
-                .onChange(of: photo) { item in
-                    guard let item else { return }
-                    Task {
-                        let data = try? await item.loadTransferable(type: Data.self)
-                        host.deliverPhoto(jpeg: data.flatMap(reportJPEG))
-                        photo = nil
+                .onAppear {
+                    host.setPhotoPicker { id, limit in
+                        photoRequest = ReportPhotoRequest(id: id.int32Value, limit: Int(limit.int32Value))
                     }
                 }
+                .onOpenURL { host.openLink(url: $0.absoluteString) }
+                .sheet(item: $photoRequest) { request in
+                    ReportPhotoPicker(limit: request.limit) { jpegs, failures in
+                        photoRequest = nil
+                        host.deliverPhotos(requestId: request.id, jpegs: jpegs, failures: Int32(failures))
+                    }
+                    .interactiveDismissDisabled()
+                }
+        }
+    }
+}
+
+private struct ReportPhotoRequest: Identifiable {
+    let id: Int32
+    let limit: Int
+}
+
+private struct ReportPhotoPicker: UIViewControllerRepresentable {
+    let limit: Int
+    let completion: ([String], Int) -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(completion: completion) }
+
+    func makeUIViewController(context: Context) -> PHPickerViewController {
+        var config = PHPickerConfiguration()
+        config.filter = .images
+        config.selectionLimit = limit
+        config.selection = .ordered
+        let picker = PHPickerViewController(configuration: config)
+        picker.delegate = context.coordinator
+        return picker
+    }
+
+    func updateUIViewController(_ controller: PHPickerViewController, context: Context) {}
+
+    final class Coordinator: NSObject, PHPickerViewControllerDelegate {
+        let completion: ([String], Int) -> Void
+
+        init(completion: @escaping ([String], Int) -> Void) {
+            self.completion = completion
+        }
+
+        func picker(_ picker: PHPickerViewController, didFinishPicking results: [PHPickerResult]) {
+            Task { @MainActor in
+                var jpegs: [String] = []
+                for result in results {
+                    let jpeg = await withCheckedContinuation { (continuation: CheckedContinuation<String?, Never>) in
+                        result.itemProvider.loadDataRepresentation(forTypeIdentifier: UTType.image.identifier) { data, _ in
+                            continuation.resume(returning: data.flatMap(reportJPEG))
+                        }
+                    }
+                    if let jpeg { jpegs.append(jpeg) }
+                }
+                completion(jpegs, results.count - jpegs.count)
+            }
         }
     }
 }

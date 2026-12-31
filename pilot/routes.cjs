@@ -60,8 +60,12 @@ function edit(row,b,coach) {
       const jpeg=Buffer.from(src.slice(23),'base64')
       if(jpeg.length<4||jpeg.at(-2)!==255||jpeg.at(-1)!==217)fail('Снимок повреждён')
     }
+    const values=nutrients(b.values,0,b.images.length>0),note=text(b.note,800)
+    if(row.sent && note===row.note &&
+      JSON.stringify(values)===JSON.stringify(row.values) &&
+      JSON.stringify(b.images)===JSON.stringify(row.images)) return false
     if(row.reply)archiveReply(row)
-    Object.assign(row,{images:b.images,values:nutrients(b.values,0,b.images.length>0),note:text(b.note,800),sent:Date.now(),reply:''})
+    Object.assign(row,{images:b.images,values,note,sent:Date.now(),reply:''})
   } else fail('Действие недоступно',403)
 }
 function archiveReply(row){
@@ -121,7 +125,7 @@ function routes(app,{db,store}) {
       fail('Открой сегодняшний день для изменения тренировки',409)
     const row=store.load(b.id,d)
     if(row.rev!==b.rev)fail('Данные изменились. Проверь обновления перед повтором.',409)
-    edit(row,b,!u.coach)
+    if(edit(row,b,!u.coach)===false)return res.json({rev:row.rev})
     const rev=store.save(b.id,d,row)
     res.json(b.action==='ticks'?{rev,done:row.done}:{rev})
   })

@@ -13,6 +13,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,12 +30,28 @@ import ru.tempo.pilot.BuildConfig
 class MainActivity : ComponentActivity() {
     private var incomingLink by mutableStateOf<IncomingLink?>(null)
     private var photo by mutableStateOf<PhotoImport?>(null)
-    private val photoPicker = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
-        if (uri != null) lifecycleScope.launch {
-            val jpeg = withContext(Dispatchers.IO) {
-                runCatching { reportJpeg(contentResolver, uri) }.getOrNull()
+    private var activePhotoRequest: Pair<Int, Int>? = null
+    private val onePhoto = registerForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        receivePhotos(listOfNotNull(uri))
+    }
+    private val multiplePhotos = (2..MAX_REPORT_PHOTOS).associateWith { limit ->
+        registerForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(limit), ::receivePhotos)
+    }
+
+    private fun openPhotos(id: Int, limit: Int) {
+        activePhotoRequest = id to limit
+        val request = PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+        if (limit == 1) onePhoto.launch(request) else multiplePhotos.getValue(limit).launch(request)
+    }
+
+    private fun receivePhotos(uris: List<Uri>) {
+        val (id, limit) = activePhotoRequest ?: return
+        activePhotoRequest = null
+        lifecycleScope.launch {
+            val photos = withContext(Dispatchers.IO) {
+                uris.take(limit).map { uri -> runCatching { reportJpeg(contentResolver, uri) }.getOrNull() }
             }
-            photo = if (jpeg == null) PhotoImport(error = "Не удалось прочитать снимок.") else PhotoImport(jpeg = jpeg)
+            photo = PhotoImport(id, photos.filterNotNull(), photos.count { it == null })
         }
     }
 
@@ -51,7 +68,7 @@ class MainActivity : ComponentActivity() {
         val draftFiles = AndroidReportDraftFiles(applicationContext)
         val draftStorage = DraftStorage(draftFiles::read, draftFiles::write, draftFiles::names)
         setContent {
-            TempoApp(origin, incomingLink, ::share, { photoPicker.launch("image/*") }, photo, { photo = null }, sessionStore, draftStorage)
+            TempoApp(origin, incomingLink, ::share, ::openPhotos, photo, { photo = null }, sessionStore, draftStorage)
         }
     }
 

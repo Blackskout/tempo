@@ -23,26 +23,26 @@ class TempoHost(
         configuredOrigin(serverHost.takeIf(String::isNotEmpty)?.let { "https://$it" })
     private var incomingLink by mutableStateOf<IncomingLink?>(null)
     private var photo by mutableStateOf<PhotoImport?>(null)
-    private var requestPhoto: (() -> Unit)? = null
+    private var requestPhoto: ((Int, Int) -> Unit)? = null
     private val sessionStore = object : SessionStore {
         override suspend fun read(): String? = readSession(origin)
         override suspend fun write(token: String?): Boolean = writeSession(origin, token)
     }
     private val draftStorage = DraftStorage(readDraft, writeDraft, listDrafts)
     val controller: UIViewController = ComposeUIViewController {
-        TempoApp(origin, incomingLink, ::share, { requestPhoto?.invoke() }, photo, { photo = null }, sessionStore, draftStorage)
+        TempoApp(origin, incomingLink, ::share, { id, limit -> requestPhoto?.invoke(id, limit) }, photo, { photo = null }, sessionStore, draftStorage)
     }
 
     fun openLink(url: String) {
         incomingLink = IncomingLink(url)
     }
 
-    fun setPhotoPicker(open: () -> Unit) {
+    fun setPhotoPicker(open: (Int, Int) -> Unit) {
         requestPhoto = open
     }
 
-    fun deliverPhoto(jpeg: String?) {
-        photo = if (jpeg == null) PhotoImport(error = "Не удалось прочитать снимок.") else PhotoImport(jpeg = jpeg)
+    fun deliverPhotos(requestId: Int, jpegs: List<String>, failures: Int) {
+        photo = PhotoImport(requestId, jpegs, failures)
     }
 
     private fun share(message: String) {
