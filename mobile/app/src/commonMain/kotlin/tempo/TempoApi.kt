@@ -53,6 +53,12 @@ internal data class Pending(val id: Long, val name: String, val day: String, val
 internal data class PastReply(val day: String)
 
 @Serializable
+internal data class RecentReport(val day: String, val answered: Boolean)
+
+@Serializable
+private data class RecentReports(val reports: List<RecentReport>)
+
+@Serializable
 internal data class State(
     val u: Profile,
     val rows: List<Record>,
@@ -64,6 +70,9 @@ internal data class State(
 ) {
     fun nextReport(answeredId: Long, answeredDay: String): Pending? =
         queue.firstOrNull { it.id != answeredId || it.day != answeredDay }
+
+    fun restoreWithLatestQueue(latest: State): State =
+        if (d == latest.d) latest else copy(queue = latest.queue)
 }
 
 @Serializable
@@ -190,6 +199,11 @@ internal class TempoApi(private val origin: String, initialToken: String? = null
 
     suspend fun program(id: Long): Program =
         json.decodeFromString(check(client.get("$origin/program/$id") { attachSession() }))
+
+    suspend fun recentReports(id: Long): List<RecentReport> =
+        json.decodeFromString<RecentReports>(check(client.get("$origin/clients/$id/reports") {
+            attachSession()
+        })).reports
 
     suspend fun photo(path: String): ByteArray {
         require(Regex("/image/[0-9]+/[0-9-]+/[a-f0-9]+").matches(path))

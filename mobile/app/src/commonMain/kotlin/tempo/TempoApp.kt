@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -108,6 +107,9 @@ internal fun TempoApp(
     var confirmedInvite by remember { mutableStateOf<InvitePreview?>(null) }
     var processedLink by remember { mutableStateOf<IncomingLink?>(null) }
     var selected by remember { mutableStateOf<Long?>(null) }
+    var coachList by remember { mutableStateOf<State?>(null) }
+    var queuedReport by remember { mutableStateOf<State?>(null) }
+    var coachHistoryOpen by remember { mutableStateOf(false) }
     var authoring by remember { mutableStateOf(false) }
     var invite by remember { mutableStateOf<Invite?>(null) }
     var tab by remember { mutableStateOf(TempoTab.Program) }
@@ -137,6 +139,9 @@ internal fun TempoApp(
         pastReport = null
         program = null
         selected = null
+        coachList = null
+        queuedReport = null
+        coachHistoryOpen = false
         authoring = false
         invite = null
         photoTarget = null
@@ -236,14 +241,17 @@ internal fun TempoApp(
         }
     }
 
-    suspend fun closeDetail() {
+    fun closeDetail(keepNotice: Boolean = false) {
+        coachList?.let { list -> state = list.restoreWithLatestQueue(checkNotNull(state)) }
         invite = null
         authoring = false
         selected = null
+        coachList = null
+        queuedReport = null
+        coachHistoryOpen = false
         program = null
         error = null
-        notice = null
-        state?.let { if (it.d != it.today) refresh() }
+        if (!keepNotice) notice = null
     }
 
     suspend fun openQueuedReport(item: Pending, sameDay: State? = null): Boolean {
@@ -251,6 +259,7 @@ internal fun TempoApp(
         if (loaded.queue.none { it.id == item.id && it.day == item.day } ||
             loaded.rows.none { it.id == item.id && it.sent > 0 && it.reply.isBlank() }
         ) return false
+        if (coachList == null) coachList = state
         state = loaded
         selected = item.id
         program = null
@@ -262,8 +271,7 @@ internal fun TempoApp(
         if (!advance) return
         val next = latest.nextReport(answeredId, latest.d)
         if (next != null && openQueuedReport(next, latest)) return
-        if (next != null || latest.d != latest.today) refresh()
-        selected = null
+        closeDetail(keepNotice = true)
     }
 
     fun showClientReport(updated: State) {
@@ -345,6 +353,8 @@ internal fun TempoApp(
             val current = state
             val coach = current?.u?.coach == null
             val detail = authoring || invite != null || selected != null
+            val fromQueue = tab == TempoTab.Queue && queuedReport == null
+            val reviewOpen = selected != null && (fromQueue || coachHistoryOpen)
             val reportState = pastReport ?: current
             val reportRow = if (coach) null else reportState?.rows?.firstOrNull()
             val reportCodec = ReportDraftSnapshot.serializer()
@@ -404,7 +414,7 @@ internal fun TempoApp(
             suspend fun flushProgramDraft() {
                 if (programFile != null && programDraft != null) draftStorage.save(programFile, programCodec, programDraft)
             }
-            val replyRow = if (coach && program == null && selected != null) {
+            val replyRow = if (coach && program == null && reviewOpen) {
                 current?.rows?.firstOrNull { it.id == selected && it.sent > 0 }
             } else null
             val replyFile = if (current != null && replyRow != null) {
@@ -419,7 +429,37 @@ internal fun TempoApp(
                 if (replyFile != null && replyDraft != null) draftStorage.save(replyFile, replyCodec, replyDraft)
                 return replyDraft?.storageError != true
             }
-            val scroll = rememberScrollState()
+            val clientCard = selected.takeIf { coach && !reviewOpen && program == null }
+            var recentReports by remember(api, selected) { mutableStateOf<List<RecentReport>?>(null) }
+            var recentError by remember(api, selected) { mutableStateOf(false) }
+            var recentRetry by remember(api, selected) { mutableStateOf(0) }
+            LaunchedEffect(api, clientCard, recentRetry) {
+                if (clientCard != null) {
+                    recentError = false
+                    try {
+                        recentReports = api.recentReports(clientCard)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                        recentError = true
+                    }
+                }
+            }
+
+            val account = current?.u?.id
+            val queueScroll = remember(account) { ScrollState(0) }
+            val clientsScroll = remember(account) { ScrollState(0) }
+            val cardScroll = remember(account, selected) { ScrollState(0) }
+            val queueReportScroll = remember(account, selected, queuedReport?.d ?: current?.d) { ScrollState(0) }
+            val detailScroll = remember(account, current?.d, selected, program != null, authoring, invite,
+                joining, tab, pastReport?.d) { ScrollState(0) }
+            val scroll = when {
+                !coach || current == null -> detailScroll
+                !detail -> if (tab == TempoTab.Queue) queueScroll else clientsScroll
+                clientCard != null -> cardScroll
+                fromQueue && reviewOpen -> queueReportScroll
+                else -> detailScroll
+            }
             val refreshAvailable = current != null && !authoring && invite == null
             suspend fun reloadCabinet() {
                 val previous = state ?: return
@@ -434,7 +474,51 @@ internal fun TempoApp(
                     if (programDraft?.awaitingRefresh == true) programDraft.accept(latest)
                 }
                 listRetry++
+                recentRetry++
             }
+
+            val backLabel = when {
+                !coach && tab == TempoTab.Report && pastReport != null -> "К сегодняшнему отчёту"
+                program != null && detail -> "К карточке клиента"
+                coachHistoryOpen -> "К карточке клиента"
+                queuedReport != null -> "К открытому отчёту"
+                detail && tab == TempoTab.Queue -> "К отчётам"
+                detail -> "К клиентам"
+                else -> null
+            }
+            fun goBack() {
+                run {
+                    if (backLabel == null) return@run
+                    when {
+                        !coach -> {
+                            flushReportDraft()
+                            if (draft?.storageError != true) {
+                                if (pastReport?.today != current?.today) refreshPending = true
+                                pastReport = null
+                            }
+                        }
+                        program != null && detail -> {
+                            flushProgramDraft()
+                            if (programDraft?.storageError != true) program = null
+                        }
+                        coachHistoryOpen -> {
+                            if (flushReplyDraft()) coachHistoryOpen = false
+                        }
+                        queuedReport != null -> {
+                            state = checkNotNull(queuedReport).restoreWithLatestQueue(checkNotNull(state))
+                            queuedReport = null
+                        }
+                        else -> {
+                            flushProgramDraft()
+                            if (programDraft?.storageError != true && flushReplyDraft()) closeDetail()
+                            else if (programDraft?.storageError == true) {
+                                notice = "Сначала повтори сохранение черновика программы."
+                            }
+                        }
+                    }
+                }
+            }
+            TempoBackHandler(backLabel != null, ::goBack)
             // Leave editors and open coach replies undisturbed. Reuse the pending refresh on return to the cabinet.
             val canAutoRefresh = cabinetVisible && refreshAvailable && !detail && !busy
             LaunchedEffect(refreshPending, canAutoRefresh) {
@@ -447,9 +531,6 @@ internal fun TempoApp(
                     }
                 }
             }
-            LaunchedEffect(current?.u?.id, current?.d, selected, authoring, invite, joining, tab, pastReport?.d) {
-                scroll.scrollTo(0)
-            }
             Column(
                 Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding(),
             ) {
@@ -459,17 +540,8 @@ internal fun TempoApp(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        if (detail) {
-                            TextButton(enabled = !busy, onClick = {
-                                run {
-                                    flushProgramDraft()
-                                    if (programDraft?.storageError == true) {
-                                        notice = "Сначала повтори сохранение черновика программы."
-                                    } else if (flushReplyDraft()) closeDetail()
-                                }
-                            }) {
-                                Text(if (tab == TempoTab.Queue) "‹  К отчётам" else "‹  К клиентам")
-                            }
+                        if (backLabel != null) {
+                            TextButton(enabled = !busy, onClick = ::goBack) { Text("‹  $backLabel") }
                             TempoBrand()
                         } else {
                             TempoBrand()
@@ -695,15 +767,6 @@ internal fun TempoApp(
                                     }
                                 }
                                 if (pastReport != null) {
-                                    OutlinedButton(enabled = !busy, onClick = {
-                                        run {
-                                            flushReportDraft()
-                                            if (draft?.storageError != true) {
-                                                if (report.today != current.today) refresh()
-                                                pastReport = null
-                                            }
-                                        }
-                                    }) { Text("К сегодняшнему отчёту") }
                                     if (reportRow?.sent == 0L) MutedText("За этот день отчёт ещё не отправлен.")
                                 } else {
                                     if (current.since < current.today) {
@@ -808,9 +871,15 @@ internal fun TempoApp(
                             selected != null -> {
                                 val row = current.rows.firstOrNull { it.id == selected }
                                 if (row != null) {
-                                    PageTitle(row.name, formatDate(current.d))
-                                    val fromQueue = tab == TempoTab.Queue
-                                    if (program == null) {
+                                    PageTitle(row.name, if (reviewOpen) formatDate(current.d) else null)
+                                    if (fromQueue && reviewOpen) {
+                                        OutlinedButton(
+                                            modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
+                                                run { if (flushReplyDraft()) queuedReport = current }
+                                            },
+                                        ) { Text("Открыть карточку клиента") }
+                                    }
+                                    if (program == null && reviewOpen) {
                                         if (row.sent <= 0) Panel { MutedText("За этот день отчёта пока нет.") }
                                         else if (replyDraft == null) DraftLoading(replyLoad)
                                         else key(row.id, current.d) {
@@ -855,12 +924,38 @@ internal fun TempoApp(
                                             }
                                         }
                                     }
-                                    if (!fromQueue && program == null) {
-                                        OutlinedButton(modifier = Modifier.fillMaxWidth(),
-                                            enabled = !busy, onClick = {
-                                                run { if (flushReplyDraft()) program = api.program(row.id) }
-                                            }) {
-                                            Text("Открыть программу клиента")
+                                    if (clientCard != null) {
+                                        OutlinedButton(modifier = Modifier.fillMaxWidth(), enabled = !busy, onClick = {
+                                            run { program = api.program(row.id) }
+                                        }) { Text("Открыть программу клиента") }
+                                        Panel {
+                                            Heading("Последние отчёты")
+                                            when {
+                                                recentError -> {
+                                                    StatusMessage("Не удалось загрузить список отчётов.", error = true)
+                                                    TextButton(onClick = { recentRetry++ }) { Text("Повторить") }
+                                                }
+                                                recentReports == null -> MutedText("Загружаем отчёты…")
+                                                recentReports.orEmpty().isEmpty() -> MutedText("Отправленных отчётов пока нет.")
+                                            }
+                                            recentReports.orEmpty().forEach { summary ->
+                                                ListEntry(
+                                                    formatDate(summary.day),
+                                                    if (summary.answered) "Ответ отправлен" else "Ждёт ответа",
+                                                    !busy,
+                                                ) {
+                                                    run {
+                                                        val loaded = api.state(summary.day)
+                                                        if (loaded.rows.any { it.id == row.id && it.sent > 0 }) {
+                                                            state = loaded
+                                                            coachHistoryOpen = true
+                                                        } else {
+                                                            notice = "Отчёт недоступен."
+                                                            recentRetry++
+                                                        }
+                                                    }
+                                                }
+                                            }
                                         }
                                     }
                                     program?.let { currentProgram ->
@@ -920,7 +1015,11 @@ internal fun TempoApp(
                                 if (current.rows.isEmpty()) Panel { MutedText("Клиенты появятся после принятия приглашения.") }
                                 current.rows.forEach { row ->
                                     ListEntry(row.name, null, !busy) {
-                                        run { refresh(); program = null; selected = row.id }
+                                        run {
+                                            coachList = current
+                                            program = null
+                                            selected = row.id
+                                        }
                                     }
                                 }
                             }
