@@ -109,7 +109,7 @@ internal fun TempoApp(
     var selected by remember { mutableStateOf<Long?>(null) }
     var coachList by remember { mutableStateOf<State?>(null) }
     var queuedReport by remember { mutableStateOf<State?>(null) }
-    var coachHistoryOpen by remember { mutableStateOf(false) }
+    var coachHistoryOrigin by remember { mutableStateOf<State?>(null) }
     var authoring by remember { mutableStateOf(false) }
     var invite by remember { mutableStateOf<Invite?>(null) }
     var tab by remember { mutableStateOf(TempoTab.Program) }
@@ -141,7 +141,7 @@ internal fun TempoApp(
         selected = null
         coachList = null
         queuedReport = null
-        coachHistoryOpen = false
+        coachHistoryOrigin = null
         authoring = false
         invite = null
         photoTarget = null
@@ -248,7 +248,7 @@ internal fun TempoApp(
         selected = null
         coachList = null
         queuedReport = null
-        coachHistoryOpen = false
+        coachHistoryOrigin = null
         program = null
         error = null
         if (!keepNotice) notice = null
@@ -354,7 +354,7 @@ internal fun TempoApp(
             val coach = current?.u?.coach == null
             val detail = authoring || invite != null || selected != null
             val fromQueue = tab == TempoTab.Queue && queuedReport == null
-            val reviewOpen = selected != null && (fromQueue || coachHistoryOpen)
+            val reviewOpen = selected != null && (fromQueue || coachHistoryOrigin != null)
             val reportState = pastReport ?: current
             val reportRow = if (coach) null else reportState?.rows?.firstOrNull()
             val reportCodec = ReportDraftSnapshot.serializer()
@@ -480,7 +480,7 @@ internal fun TempoApp(
             val backLabel = when {
                 !coach && tab == TempoTab.Report && pastReport != null -> "К сегодняшнему отчёту"
                 program != null && detail -> "К карточке клиента"
-                coachHistoryOpen -> "К карточке клиента"
+                coachHistoryOrigin != null -> "К карточке клиента"
                 queuedReport != null -> "К открытому отчёту"
                 detail && tab == TempoTab.Queue -> "К отчётам"
                 detail -> "К клиентам"
@@ -501,8 +501,11 @@ internal fun TempoApp(
                             flushProgramDraft()
                             if (programDraft?.storageError != true) program = null
                         }
-                        coachHistoryOpen -> {
-                            if (flushReplyDraft()) coachHistoryOpen = false
+                        coachHistoryOrigin != null -> {
+                            if (flushReplyDraft()) {
+                                state = checkNotNull(coachHistoryOrigin).restoreWithLatestQueue(checkNotNull(state))
+                                coachHistoryOrigin = null
+                            }
                         }
                         queuedReport != null -> {
                             state = checkNotNull(queuedReport).restoreWithLatestQueue(checkNotNull(state))
@@ -947,8 +950,8 @@ internal fun TempoApp(
                                                     run {
                                                         val loaded = api.state(summary.day)
                                                         if (loaded.rows.any { it.id == row.id && it.sent > 0 }) {
+                                                            coachHistoryOrigin = current
                                                             state = loaded
-                                                            coachHistoryOpen = true
                                                         } else {
                                                             notice = "Отчёт недоступен."
                                                             recentRetry++
