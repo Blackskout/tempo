@@ -86,6 +86,20 @@ test('An identical answered report preserves the row, reply activity and queue',
  }
 })
 
+test('Recent client reports are bounded summaries visible only to their coach',async t=>{
+ const {call,db,save}=await fixture(t)
+ const dates=Array.from({length:7},(_,i)=>new Date(Date.parse(day())-i*86400000).toISOString().slice(0,10))
+ db.prepare('UPDATE enrolment SET since=? WHERE uid=2').run(dates.at(-1))
+ for(const date of dates.slice(1))await save(2,{...photo,day:date})
+ await save(1,{action:'reply',reply:'Учебный ответ',day:dates[1]})
+ await save(1,{action:'plan',title:'Без отчёта',ex:['Жим'],goal:[2000,110,60,220]})
+ const path='clients/2/reports'
+ assert.deepEqual(await call(1,path),{reports:dates.slice(1,6).map((day,i)=>({day,answered:i===0}))})
+ for(const actor of [2,3,4])await call(actor,path,null,403)
+ db.exec('UPDATE users SET disabled=1 WHERE id=2')
+ await call(1,path,null,403)
+})
+
 test('Exercise batches apply final states atomically and reject stale revisions',async t=>{
  const {call,save}=await fixture(t)
  await save(1,{action:'plan',title:'Тренировка',ex:['Жим','Тяга'],goal:[2000,110,60,220]})

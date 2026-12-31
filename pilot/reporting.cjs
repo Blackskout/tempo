@@ -32,6 +32,8 @@ function reporting(db){
   const pastReplies=db.prepare(`SELECT n.day,n.reply FROM nutrition n LEFT JOIN reply_activity a USING(uid,day)
     WHERE n.uid=? AND n.day>=? AND n.day<? AND n.reply<>''
     ORDER BY coalesce(a.answered,n.sent) DESC,n.day DESC LIMIT 5`)
+  const recent=db.prepare(`SELECT day,reply<>'' AS answered FROM nutrition
+    WHERE uid=? AND day>=? AND day<=? AND sent>0 ORDER BY day DESC LIMIT 5`)
   function since(id){return joined.get(id)?.since??day()}
   function week(id,d){return weeks.get(id,d)?.mask??127}
   function schedule(id,d,row){
@@ -40,6 +42,7 @@ function reporting(db){
     return {mask,expected:row.rest?row.required:Boolean(mask & (1<<weekday))}
   }
   return {since,schedule,pending:coach=>pending.all(coach).map(row=>({...row,corrected:Boolean(row.corrected)})),
-    pastReplies:(id,today)=>pastReplies.all(id,since(id),today)}
+    pastReplies:(id,today)=>pastReplies.all(id,since(id),today),
+    recent:(id,today)=>recent.all(id,since(id),today).map(row=>({day:row.day,answered:Boolean(row.answered)}))}
 }
 module.exports={setup,enrol,reporting}

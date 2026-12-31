@@ -106,6 +106,12 @@ function routes(app,{db,store}) {
     if(versions.size>128)versions.delete(versions.keys().next().value)
     res.json({u,rows,d,today,since,queue,pastReplies,stamp,delta,ids:delta?[...map.keys()]:undefined})
   })
+  app.get('/clients/:id/reports',(req,res)=>{
+    const u=req.user,id=Number(req.params.id)
+    if(u.coach)fail('Нет доступа',403)
+    access(u,id)
+    res.json({reports:reports.recent(id,day())})
+  })
   app.get('/image/:id/:date/:key',(req,res)=>{
     const id=Number(req.params.id)
     access(req.user,id)
