@@ -28,8 +28,9 @@ internal class ReportDraft(row: Record, stored: ReportDraftSnapshot? = null) : L
     var awaitingRefresh by mutableStateOf(false)
         private set
     var error by mutableStateOf<String?>(null)
-    var editing by mutableStateOf(row.sent == 0L || stored != null)
+    var editing by mutableStateOf(row.sent == 0L)
         private set
+    private var sent by mutableStateOf(row.sent > 0)
     var conflict by mutableStateOf<Record?>(null)
         private set
     var sentNotice by mutableStateOf(false)
@@ -57,8 +58,8 @@ internal class ReportDraft(row: Record, stored: ReportDraftSnapshot? = null) : L
 
     val changed: Boolean get() = note.trim() != baseline.note.trim() || photos != baseline.photos ||
         values != baseline.fields.map { it.toDoubleOrNull() }
-    val canSend: Boolean get() = editing && changed && !awaitingRefresh && conflict == null &&
-        photos.none { it.startsWith("/image/") && it !in baseline.photos }
+    val hasUnavailablePhotos: Boolean get() = photos.any { it.startsWith("/image/") && it !in baseline.photos }
+    val canSend: Boolean get() = editing && changed && !awaitingRefresh && conflict == null && !hasUnavailablePhotos
 
     fun edit() {
         editing = true
@@ -72,8 +73,25 @@ internal class ReportDraft(row: Record, stored: ReportDraftSnapshot? = null) : L
         error = if (result.failures > 0) "Не удалось прочитать некоторые снимки." else null
     }
 
+    fun removePhoto(index: Int) {
+        photos = photos.filterIndexed { i, _ -> i != index }
+        error = null
+    }
+
+    fun movePhotoEarlier(index: Int) {
+        if (index !in 1..photos.lastIndex) return
+        photos = photos.toMutableList().apply {
+            add(index - 1, removeAt(index))
+        }
+    }
+
     fun showConflict(row: Record) {
         conflict = row
+    }
+
+    fun refresh(row: Record) {
+        if (snapshot == null) accept(row)
+        else if (conflict != null) showConflict(row)
     }
 
     fun keepEditsAfterReview() {
@@ -81,18 +99,39 @@ internal class ReportDraft(row: Record, stored: ReportDraftSnapshot? = null) : L
         baseline = latest.reportInput()
         revision = latest.rev
         conflict = null
-        error = if (photos.any { it.startsWith("/image/") && it !in latest.images }) {
-            "Убери снимки, которых больше нет в отчёте на сервере."
-        } else null
+        error = null
     }
 
     fun useServerReport() {
         conflict?.let { accept(it) }
-        editing = false
+        editing = !sent
         error = null
     }
 
     fun revisionFor(row: Record): Int = if (row.reportInput() == baseline) row.rev else revision
+
+    suspend fun submit(
+        change: Save,
+        save: suspend (Save) -> Int,
+        load: suspend (String) -> State,
+        readPhoto: suspend (String) -> ByteArray,
+    ): State? {
+        val recovered = try {
+            save(change)
+            null
+        } catch (e: ApiFailure) {
+            if (e.status != 409) throw e
+            val latest = load(change.day)
+            val row = latest.rows.firstOrNull { it.id == change.id } ?: throw e
+            if (!matchesSubmittedReport(change, row, readPhoto)) {
+                showConflict(row)
+                return latest
+            }
+            latest
+        }
+        confirmSent()
+        return recovered
+    }
 
     fun confirmSent() {
         awaitingRefresh = true
@@ -101,6 +140,8 @@ internal class ReportDraft(row: Record, stored: ReportDraftSnapshot? = null) : L
     }
 
     fun accept(row: Record) {
+        if (!sent || awaitingRefresh) editing = row.sent == 0L
+        sent = row.sent > 0
         baseline = row.reportInput()
         revision = row.rev
         input = baseline

@@ -41,6 +41,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntSize
@@ -52,7 +53,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 @Composable
-internal fun ReportAttachments(photos: List<String>, api: TempoApi, remove: ((Int) -> Unit)? = null) {
+internal fun ReportAttachments(
+    photos: List<String>,
+    api: TempoApi,
+    moveEarlier: ((Int) -> Unit)? = null,
+    remove: ((Int) -> Unit)? = null,
+    editingEnabled: Boolean = true,
+) {
+    val previews = remember(photos, api) { photos.distinct().associateWith { PhotoPreview() } }
+    previews.forEach { (source, preview) ->
+        key(source) {
+            LaunchedEffect(preview, preview.retry) { preview.load(source, api) }
+        }
+    }
     var opened by remember(photos) { mutableStateOf<Int?>(null) }
     var restoreFocus by remember(photos) { mutableStateOf<Int?>(null) }
     val focusTargets = remember(photos) { List(photos.size) { FocusRequester() } }
@@ -66,21 +79,32 @@ internal fun ReportAttachments(photos: List<String>, api: TempoApi, remove: ((In
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             pair.forEachIndexed { column, source ->
                 val index = pairIndex * 2 + column
+                val label = "Снимок ${index + 1} из ${photos.size}"
                 key(index, source) {
                     Column(Modifier.weight(1f)) {
                         Box(
                             Modifier.fillMaxWidth().height(64.dp)
                                 .focusRequester(focusTargets[index])
-                                .clickable(role = Role.Button, onClickLabel = "Открыть снимок ${index + 1}") {
+                                .semantics { contentDescription = label }
+                                .clickable(role = Role.Button, onClickLabel = "Открыть") {
                                     opened = index
                                 },
                             contentAlignment = Alignment.Center,
                         ) {
-                            GalleryPhoto(source, api, "Снимок ${index + 1}", Modifier.fillMaxSize(),
+                            GalleryPhoto(previews.getValue(source), label, Modifier.fillMaxSize(),
                                 ContentScale.Crop, interactive = false)
                         }
+                        if (moveEarlier != null && index > 0) {
+                            TextButton(
+                                enabled = editingEnabled,
+                                modifier = Modifier.semantics { contentDescription = "Переместить снимок ${index + 1} выше" },
+                                onClick = { moveEarlier(index) },
+                            ) { Text("Выше") }
+                        }
                         if (remove != null) {
-                            TextButton(onClick = { remove(index) }) { Text("Убрать снимок ${index + 1}") }
+                            TextButton(enabled = editingEnabled, onClick = { remove(index) }) {
+                                Text("Убрать снимок ${index + 1}")
+                            }
                         }
                     }
                 }
@@ -88,7 +112,7 @@ internal fun ReportAttachments(photos: List<String>, api: TempoApi, remove: ((In
         }
     }
     opened?.let { index ->
-        ReportGallery(photos, index, api) {
+        ReportGallery(photos.map(previews::getValue), index) {
             restoreFocus = index
             opened = null
         }
@@ -96,7 +120,7 @@ internal fun ReportAttachments(photos: List<String>, api: TempoApi, remove: ((In
 }
 
 @Composable
-private fun ReportGallery(photos: List<String>, first: Int, api: TempoApi, close: () -> Unit) {
+private fun ReportGallery(photos: List<PhotoPreview>, first: Int, close: () -> Unit) {
     Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             val pager = rememberPagerState(initialPage = first) { photos.size }
@@ -130,7 +154,7 @@ private fun ReportGallery(photos: List<String>, first: Int, api: TempoApi, close
                             .transformable(transform, canPan = { scale > 1f && index == page }),
                         contentAlignment = Alignment.Center,
                     ) {
-                        GalleryPhoto(photos[index], api, "Снимок ${index + 1} из ${photos.size}",
+                        GalleryPhoto(photos[index], "Снимок ${index + 1} из ${photos.size}",
                             Modifier.fillMaxSize().graphicsLayer {
                                 if (index == page) {
                                     scaleX = scale
@@ -160,15 +184,14 @@ private fun ReportGallery(photos: List<String>, first: Int, api: TempoApi, close
 
 internal expect fun photoBitmap(bytes: ByteArray): ImageBitmap?
 
-@Composable
-private fun GalleryPhoto(
-    source: String, api: TempoApi, label: String, modifier: Modifier,
-    contentScale: ContentScale, interactive: Boolean,
-) {
-    var image by remember(source) { mutableStateOf<ImageBitmap?>(null) }
-    var failed by remember(source) { mutableStateOf(false) }
-    var retry by remember(source) { mutableStateOf(0) }
-    LaunchedEffect(source, api, retry) {
+private class PhotoPreview {
+    var image by mutableStateOf<ImageBitmap?>(null)
+        private set
+    var failed by mutableStateOf(false)
+        private set
+    var retry by mutableStateOf(0)
+
+    suspend fun load(source: String, api: TempoApi) {
         failed = false
         try {
             val prefix = "data:image/jpeg;base64,"
@@ -181,13 +204,20 @@ private fun GalleryPhoto(
             failed = true
         }
     }
-    val bitmap = image
+}
+
+@Composable
+private fun GalleryPhoto(
+    preview: PhotoPreview, label: String, modifier: Modifier,
+    contentScale: ContentScale, interactive: Boolean,
+) {
+    val bitmap = preview.image
     when {
-        bitmap != null -> Image(bitmap, label, modifier, contentScale = contentScale)
-        failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        bitmap != null -> Image(bitmap, if (interactive) label else null, modifier, contentScale = contentScale)
+        preview.failed -> Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text("Снимок не загрузился.", color = MaterialTheme.colorScheme.error)
-            if (interactive) TextButton(onClick = { retry++ }) { Text("Повторить") }
+            if (interactive) TextButton(onClick = { preview.retry++ }) { Text("Повторить") }
         }
-        else -> Text(if (interactive) "Загружаем снимок…" else label)
+        else -> Text(if (interactive) "Загружаем снимок…" else "Загрузка…")
     }
 }

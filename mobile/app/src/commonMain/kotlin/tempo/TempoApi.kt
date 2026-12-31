@@ -207,12 +207,6 @@ internal class TempoApi(private val origin: String, initialToken: String? = null
 
     suspend fun save(change: Save): Int = json.decodeFromString<SavedRecord>(post("/save", change)).rev
 
-    suspend fun findSubmittedReport(change: Save): State? {
-        val latest = state(change.day)
-        val row = latest.rows.firstOrNull { it.id == change.id } ?: return null
-        return latest.takeIf { matchesSubmittedReport(change, row, ::photo) }
-    }
-
     suspend fun logout() { post("/logout", emptyMap<String, String>()) }
 
     fun close() { client.close() }

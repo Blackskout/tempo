@@ -10,6 +10,8 @@ import kotlinx.serialization.json.Json
 import kotlin.coroutines.Continuation
 import kotlin.coroutines.EmptyCoroutineContext
 import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+import kotlin.io.encoding.Base64
 import kotlin.coroutines.startCoroutine
 import kotlin.coroutines.suspendCoroutine
 
@@ -17,36 +19,69 @@ class ReportDraftTest {
     private val row = Record(id = 7, name = "Клиент", rev = 12)
 
     @Test
-    fun lostSaveResponseCanBeReconciledUsingFourOrderedAttachments() {
+    fun lostSaveResponseKeepsFourLargePhotosUntilOrderedServerCopiesAreConfirmed() {
+        val day = "2026-12-20"
         val images = List(4) { "/image/saved-$it" }
-        val payload = kotlin.io.encoding.Base64.encode(ByteArray(600_000) { 37 })
-        val change = Save("report", row.id, "2026-12-20", row.rev, listOf(null, null, null, null),
-            " Заметка ", List(4) { "data:image/jpeg;base64,$payload" })
+        val payloads = List(4) { index -> ByteArray(600_000) { index.toByte() } }
+        val change = Save("report", row.id, day, row.rev, listOf(null, null, null, null),
+            " Заметка ", payloads.map { "data:image/jpeg;base64,${Base64.encode(it)}" })
         val saved = row.copy(rev = 13, sent = 1, note = "Заметка", values = change.values, images = images)
-        val reads = mutableListOf<String>()
+        val server = State(Profile(row.id, row.name, coach = 8), listOf(saved), day, "2026-12-21")
         val draft = ReportDraft(row).apply {
             photos = change.images
             note = change.note
         }
-        var pending: Continuation<ByteArray>? = null
-        var result: Result<Boolean>? = null
-        val reconcile: suspend () -> Boolean = {
-            matchesSubmittedReport(change, saved) { path ->
-                reads += path
-                suspendCoroutine { pending = it }
-            }
+        var pendingUpload: Continuation<Int>? = null
+        var uploadResult: Result<State?>? = null
+        val upload: suspend () -> State? = {
+            draft.submit(change, { suspendCoroutine { pendingUpload = it } },
+                { error("Upload did not return a conflict") }, { error("No photo read expected yet") })
         }
-        reconcile.startCoroutine(object : Continuation<Boolean> {
+        upload.startCoroutine(object : Continuation<State?> {
             override val context = EmptyCoroutineContext
-            override fun resumeWith(value: Result<Boolean>) { result = value }
+            override fun resumeWith(result: Result<State?>) { uploadResult = result }
         })
-        repeat(4) {
-            assertNull(result)
-            assertEquals(4, draft.snapshot?.input?.photos?.size)
-            requireNotNull(pending).resume(ByteArray(600_000) { 37 })
+        assertNull(uploadResult)
+        assertEquals(change.images, draft.snapshot?.input?.photos)
+        requireNotNull(pendingUpload).resumeWithException(IllegalStateException("Response lost"))
+        assertTrue(uploadResult?.isFailure == true)
+
+        val disk = Json.encodeToString(requireNotNull(draft.snapshot))
+        val restored = ReportDraft(saved, Json.decodeFromString(disk))
+        assertEquals(change.images, restored.photos)
+        assertEquals(change.note, restored.note)
+        restored.edit()
+
+        val reads = mutableListOf<String>()
+        var pendingRead: Continuation<ByteArray>? = null
+        var retryResult: Result<State?>? = null
+        val retry: suspend () -> State? = {
+            restored.submit(
+                change.copy(rev = restored.revisionFor(saved)),
+                { throw ApiFailure(409, "Данные изменились") },
+                { requestedDay ->
+                    assertEquals(day, requestedDay)
+                    server
+                },
+                { path ->
+                    reads += path
+                    suspendCoroutine { pendingRead = it }
+                },
+            )
         }
-        assertEquals(true, result?.getOrThrow())
+        retry.startCoroutine(object : Continuation<State?> {
+            override val context = EmptyCoroutineContext
+            override fun resumeWith(result: Result<State?>) { retryResult = result }
+        })
+        payloads.forEach {
+            assertNull(retryResult)
+            assertEquals(change.images, restored.snapshot?.input?.photos)
+            requireNotNull(pendingRead).resume(it)
+        }
+        assertEquals(server, retryResult?.getOrThrow())
         assertEquals(images, reads)
+        assertTrue(restored.awaitingRefresh)
+        assertNull(restored.snapshot)
     }
 
     @Test
@@ -64,6 +99,25 @@ class ReportDraftTest {
     }
 
     @Test
+    fun reopeningASentReportRequiresAnExplicitEditWithSavedChanges() {
+        val sent = row.copy(sent = 1, note = "На сервере")
+        val edited = ReportDraft(sent).apply {
+            edit()
+            note = "Черновик"
+            importPhotos(PhotoImport(1, listOf("local photo")))
+        }
+        val disk = Json.encodeToString(requireNotNull(edited.snapshot))
+        val reopened = ReportDraft(sent, Json.decodeFromString(disk))
+
+        assertFalse(reopened.editing)
+        assertFalse(reopened.canSend)
+        reopened.edit()
+        assertTrue(reopened.canSend)
+        assertEquals("Черновик", reopened.note)
+        assertEquals(listOf("local photo"), reopened.photos)
+    }
+
+    @Test
     fun orderedBatchesKeepSuccessfulPhotosAndCancellationKeepsTheDraft() {
         val draft = ReportDraft(row)
         draft.importPhotos(PhotoImport(1, listOf("one", "two"), failures = 1))
@@ -78,6 +132,29 @@ class ReportDraftTest {
         assertEquals(listOf("one", "two", "three", "four"), restored.photos)
         assertTrue(restored.validValues)
         assertTrue(restored.canSend)
+    }
+
+    @Test
+    fun changingOnlyAttachmentOrderIsAnEdit() {
+        val original = row.copy(sent = 1, images = listOf("/image/first", "/image/second"))
+        val draft = ReportDraft(original)
+        draft.edit()
+        assertFalse(draft.canSend)
+        draft.movePhotoEarlier(1)
+        assertEquals(original.images.reversed(), draft.snapshot?.input?.photos)
+        assertTrue(draft.validValues)
+        assertTrue(draft.canSend)
+        draft.movePhotoEarlier(1)
+        assertFalse(draft.canSend)
+    }
+
+    @Test
+    fun cleanFirstReportSwitchesToReadingWhenItAppearsOnTheServer() {
+        val draft = ReportDraft(row)
+        assertTrue(draft.editing)
+        draft.refresh(row.copy(rev = 13, sent = 1, note = "Отправлен с другого устройства"))
+        assertFalse(draft.editing)
+        assertFalse(draft.canSend)
     }
 
     @Test

@@ -257,6 +257,20 @@ internal fun TempoApp(
         return true
     }
 
+    suspend fun finishReply(latest: State, answeredId: Long, advance: Boolean) {
+        state = latest
+        if (!advance) return
+        val next = latest.nextReport(answeredId, latest.d)
+        if (next != null && openQueuedReport(next, latest)) return
+        if (next != null || latest.d != latest.today) refresh()
+        selected = null
+    }
+
+    fun showClientReport(updated: State) {
+        if (pastReport != null || updated.d != updated.today) pastReport = updated
+        else state = updated
+    }
+
     suspend fun sendReply(
         current: State,
         row: Record,
@@ -279,21 +293,13 @@ internal fun TempoApp(
             val latest = api.state(current.d)
             state = latest
             val saved = latest.rows.firstOrNull { it.id == row.id }
-            if (saved == null || saved.reply != change.reply || saved.sent != submitted.reportSent ||
-                saved.rev <= submitted.reportRevision
-            ) throw e
+            if (saved == null || !submitted.matchesSavedReply(saved)) throw e
             if (!confirm(saved)) return
             latest
         }
 
         notice = "Ответ отправлен."
-        val latest = refreshed ?: api.state(current.d)
-        state = latest
-        if (!advance) return
-        val next = latest.nextReport(row.id, current.d)
-        if (next != null && openQueuedReport(next, latest)) return
-        if (next != null || latest.d != latest.today) refresh()
-        selected = null
+        finishReply(refreshed ?: api.state(current.d), row.id, advance)
     }
 
     LaunchedEffect(Unit) {
@@ -361,7 +367,7 @@ internal fun TempoApp(
                 photoConsumed()
             }
             LaunchedEffect(reportRow, draft) {
-                if (draft != null && draft.snapshot == null && reportRow != null) draft.accept(reportRow)
+                if (reportRow != null) draft?.refresh(reportRow)
             }
             var pastDays by remember(current?.u?.id) { mutableStateOf(emptyList<String>()) }
             var choosingReportDate by remember(current?.u?.id) { mutableStateOf(false) }
@@ -731,7 +737,7 @@ internal fun TempoApp(
                                 } else {
                                     val row = reportRow
                                     ReportForm(
-                                        row, report.d, draft, busy || draft.awaitingRefresh, api,
+                                        row, report.d, draft, busy, api,
                                         photoPending = photoTarget != null,
                                         pickPhoto = {
                                             val request = ++nextPhotoRequest
@@ -742,36 +748,28 @@ internal fun TempoApp(
                                     ) { values, note, images ->
                                         run {
                                             flushReportDraft()
-                                            val change = Save("report", row.id, report.d, draft.revisionFor(row), values, note, images)
-                                            val recovered = try {
-                                                api.save(change)
-                                                null
-                                            } catch (e: ApiFailure) {
-                                                if (e.status != 409) {
-                                                    draft.error = e.message
-                                                    throw e
-                                                }
-                                                val latest = api.state(report.d)
-                                                val saved = latest.rows.firstOrNull { it.id == row.id } ?: throw e
-                                                if (!matchesSubmittedReport(change, saved, api::photo)) {
-                                                    draft.showConflict(saved)
-                                                    if (pastReport != null || latest.d != latest.today) pastReport = latest
-                                                    else state = latest
+                                            if (draft.storageError) return@run
+                                            val change = Save("report", row.id, report.d, draft.revisionFor(row), values, note.trim(), images)
+                                            try {
+                                                val acknowledged = draft.submit(change, api::save, api::state, api::photo)
+                                                if (draft.conflict != null && acknowledged != null) {
+                                                    showClientReport(acknowledged)
                                                     return@run
                                                 }
-                                                latest
+                                                flushReportDraft()
+                                                val updated = acknowledged ?: api.state(report.d)
+                                                updated.rows.firstOrNull { it.id == row.id }?.let(draft::accept)
+                                                showClientReport(updated)
                                             } catch (e: CancellationException) {
                                                 throw e
-                                            } catch (e: Exception) {
-                                                draft.error = "Не удалось подтвердить отправку. Проверь связь и повтори."
-                                                throw e
+                                            } catch (e: ApiFailure) {
+                                                if (e.status == 401) throw e
+                                                draft.error = e.message
+                                            } catch (_: Exception) {
+                                                draft.error = if (draft.awaitingRefresh) {
+                                                    "Не удалось обновить отчёт после отправки."
+                                                } else "Не удалось подтвердить отправку. Проверь связь и повтори."
                                             }
-                                            draft.confirmSent()
-                                            flushReportDraft()
-                                            val updated = recovered ?: api.state(report.d)
-                                            if (pastReport != null || updated.d != updated.today) pastReport = updated
-                                            else state = updated
-                                            updated.rows.firstOrNull { it.id == row.id }?.let(draft::accept)
                                         }
                                     }
                                 }
@@ -827,7 +825,9 @@ internal fun TempoApp(
                                                 },
                                                 acknowledge = { submitted ->
                                                     run {
-                                                        if (replyDraft.confirmSaved(submitted, row)) flushReplyDraft()
+                                                        if (replyDraft.confirmSaved(submitted, row) && flushReplyDraft()) {
+                                                            finishReply(current, row.id, fromQueue)
+                                                        }
                                                     }
                                                 },
                                             ) { submitted ->
@@ -1256,15 +1256,23 @@ private fun ReportForm(
         }
     }
     if (!draft.editing) {
+        val displayed = if (draft.awaitingRefresh) {
+            row.copy(values = draft.values, note = draft.note, images = draft.photos)
+        } else row
         Panel {
             Heading("Отчёт за ${formatDate(date)}")
-            ReportNumbers(row)
-            if (row.note.isNotBlank()) Text(row.note)
-            ReportAttachments(row.images, api)
+            ReportNumbers(displayed)
+            if (displayed.note.isNotBlank()) Text(displayed.note)
+            ReportAttachments(displayed.images, api)
             if (draft.sentNotice) {
                 StatusMessage(if (draft.awaitingRefresh) "Отчёт принят. Потяни экран вниз для обновления." else "Отчёт отправлен.")
             }
-            PrimaryAction("Исправить", enabled = !busy) { draft.edit() }
+            if (draft.awaitingRefresh) {
+                draft.error?.let { StatusMessage(it, error = true) }
+            } else {
+                val action = if (draft.snapshot == null) "Исправить" else "Продолжить исправление"
+                PrimaryAction(action, enabled = !busy) { draft.edit() }
+            }
         }
         return
     }
@@ -1281,13 +1289,16 @@ private fun ReportForm(
     }
     Panel {
         Heading("Снимки питания")
-        ReportAttachments(draft.photos, api, remove = if (busy) null else { index ->
-            draft.photos = draft.photos.filterIndexed { i, _ -> i != index }
-            draft.error = null
-        })
+        ReportAttachments(
+            draft.photos, api,
+            moveEarlier = draft::movePhotoEarlier,
+            remove = draft::removePhoto,
+            editingEnabled = !busy && !photoPending,
+        )
         if (draft.photoSlots > 0) OutlinedButton(
             modifier = Modifier.fillMaxWidth(), enabled = !busy && !photoPending, onClick = pickPhoto
         ) { Text("Добавить фото · ${draft.photos.size}/$MAX_REPORT_PHOTOS") }
+        if (photoPending) MutedText("Выбираем и загружаем снимки…")
     }
     Panel {
         Heading("Калории и БЖУ")
@@ -1308,6 +1319,9 @@ private fun ReportForm(
         }
     }
     Field("Комментарий тренеру", draft.note, !busy, multiline = true) { draft.note = it }
+    if (draft.hasUnavailablePhotos && draft.conflict == null) {
+        StatusMessage("Убери снимки, которых больше нет в отчёте на сервере.", error = true)
+    }
     draft.error?.let { StatusMessage(it, error = true) }
     MutedText("Дата отчёта: ${formatDate(date)}")
     if (row.sent > 0 && !draft.changed) MutedText("Измени данные или снимки, чтобы отправить исправление.")
@@ -1344,10 +1358,7 @@ private fun ReviewForm(
     val focus = LocalFocusManager.current
     val changed = draft.conflictsWith(row)
     val submission = draft.submission(row)
-    val confirmed = draft.snapshot?.takeIf {
-        changed && row.id == it.client && row.sent == it.reportSent &&
-            row.rev > it.reportRevision && row.reply.isNotBlank() && row.reply == it.text.trim()
-    }
+    val confirmed = draft.snapshot?.takeIf { it.matchesSavedReply(row) }
     Panel {
         Heading("Отчёт клиента")
         MutedText(if (row.reply.isBlank()) "Ждёт ответа" else "Ответ отправлен")
@@ -1364,7 +1375,7 @@ private fun ReviewForm(
     if (confirmed != null) {
         StatusMessage("Этот ответ уже сохранён на сервере.")
         TextButton(onClick = { acknowledge(confirmed) }, enabled = !busy) {
-            Text("Убрать сохранённый черновик")
+            Text(if (fromQueue) "Перейти к следующему отчёту" else "Убрать сохранённый черновик")
         }
     } else if (changed) {
         StatusMessage("Отчёт или ответ изменился. Твой текст сохранён в поле. Сверь его с новой версией.")

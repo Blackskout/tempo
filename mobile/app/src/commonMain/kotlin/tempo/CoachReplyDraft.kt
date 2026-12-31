@@ -15,7 +15,11 @@ internal data class CoachReplyDraftSnapshot(
     val savedReply: String,
     val reportSent: Long,
     val reportRevision: Int,
-)
+) {
+    fun matchesSavedReply(row: Record): Boolean =
+        row.id == client && row.sent == reportSent && row.rev > reportRevision &&
+            row.reply.isNotBlank() && row.reply != savedReply && row.reply == text.trim()
+}
 
 internal class CoachReplyDraft(stored: CoachReplyDraftSnapshot? = null) : LocalDraft<CoachReplyDraftSnapshot> {
     override var snapshot by mutableStateOf(stored)
@@ -47,9 +51,7 @@ internal class CoachReplyDraft(stored: CoachReplyDraftSnapshot? = null) : LocalD
     }
 
     fun confirmSaved(submitted: CoachReplyDraftSnapshot, saved: Record): Boolean {
-        if (snapshot != submitted || saved.id != submitted.client || saved.sent != submitted.reportSent ||
-            saved.rev <= submitted.reportRevision || saved.reply != submitted.text.trim()
-        ) return false
+        if (snapshot != submitted || !submitted.matchesSavedReply(saved)) return false
         snapshot = null
         return true
     }
